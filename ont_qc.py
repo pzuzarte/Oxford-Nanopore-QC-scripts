@@ -161,6 +161,21 @@ def parse_args():
         help='Use a log-scale read-length axis on all read-length plots. '
              'Useful when pass and fail read lengths span multiple orders of magnitude.',
     )
+    p.add_argument(
+        '--adaptiveBed', type=str, default=None,
+        help=(
+            'Path to a BED file of target regions used for adaptive sampling. '
+            'When provided, enables rejection-rate efficiency and theoretical '
+            'enrichment calculations relative to the target fraction of the genome.'
+        ),
+    )
+    p.add_argument(
+        '--genomeSize', type=int, default=3_088_286_401,
+        help=(
+            'Total genome size in bp used to compute the target fraction from '
+            '--adaptiveBed (default: 3,088,286,401 = hg38).'
+        ),
+    )
 
     return p.parse_args()
 
@@ -223,7 +238,7 @@ def main():
     args = parse_args()
 
     # Heavy imports deferred until after arg parsing so --help is instant.
-    from qc_modules import loader, stats, seq_plots, barcode_plots, duty_plots, throughput_plots, report
+    from qc_modules import loader, stats, seq_plots, barcode_plots, duty_plots, throughput_plots, report, adaptive_plots
 
     # --- Resolve input files ------------------------------------------------
     summary_file = args.file or loader.find_summary_file()
@@ -259,7 +274,22 @@ def main():
     # --- Statistics ---------------------------------------------------------
     print('[ont_qc] Computing statistics...')
     run_stats = stats.compute_stats(df, cutoff_length=args.prop)
-    stats.write_summary_txt(run_stats, p(outdir, run_name, 'summary.txt'))
+
+    # Compute adaptive stats here so they appear in the summary txt file.
+    adaptive_label = adaptive_plots.detect_adaptive_label(df)
+    adaptive_stats_dict = {}
+    if adaptive_label:
+        target_fraction = None
+        if args.adaptiveBed:
+            target_fraction = adaptive_plots.compute_target_fraction(
+                args.adaptiveBed, args.genomeSize
+            )
+        adaptive_stats_dict = adaptive_plots.compute_adaptive_stats(
+            df, adaptive_label, target_fraction=target_fraction
+        )
+
+    stats.write_summary_txt(run_stats, p(outdir, run_name, 'summary.txt'),
+                            adaptive_stats=adaptive_stats_dict if adaptive_stats_dict else None)
     print('[ont_qc] Summary statistics written.')
 
     n50 = run_stats['n50']
@@ -272,6 +302,7 @@ def main():
         'throughput':   [],
         'run_health':   [],
         'read_quality': [],
+        'adaptive':     [],
         'channel_map':  [],
         'barcodes':     [],
         'duty_time':    [],
@@ -377,6 +408,42 @@ def main():
     if path:
         plot_registry['channel_map'].append((path, 'PF Yield by Flowcell Region'))
 
+    # --- Adaptive sampling plots --------------------------------------------
+    if adaptive_label:
+        print(f'[ont_qc] Adaptive sampling detected (end_reason: {adaptive_label}).')
+        print(
+            f'[ont_qc] Adaptive rejection rate: {adaptive_stats_dict["rej_rate"]} %'
+            + (
+                f'  (expected {adaptive_stats_dict["expected_rej_rate"]} %,'
+                f' efficiency {adaptive_stats_dict["efficiency"]} %)'
+                if 'expected_rej_rate' in adaptive_stats_dict else ''
+            )
+        )
+
+        target_fraction = adaptive_stats_dict.get('target_fraction')
+
+        path = adaptive_plots.plot_rejection_rate_over_time(
+            df, adaptive_label,
+            p(outdir, run_name, 'adaptive_rejection_rate.png'),
+            target_fraction=target_fraction,
+        )
+        if path:
+            plot_registry['adaptive'].append(
+                (path, 'Adaptive Sampling: Rejection Rate over Time')
+            )
+
+        path = adaptive_plots.plot_rejected_vs_kept_lengths(
+            df, adaptive_label,
+            p(outdir, run_name, 'adaptive_read_lengths.png'),
+            max_length=max_length, min_length=min_length,
+        )
+        if path:
+            plot_registry['adaptive'].append(
+                (path, 'Adaptive Sampling: Rejected vs Completed Read Lengths')
+            )
+    else:
+        print('[ont_qc] No adaptive sampling activity detected in end_reason column.')
+
     # --- Barcode plots ------------------------------------------------------
     if is_barcoded:
         print('[ont_qc] Generating barcode plots...')
@@ -481,7 +548,8 @@ def main():
     print('[ont_qc] Building HTML report...')
     report_path = p(outdir, run_name, 'report.html')
     report.build_report(run_stats, plot_registry, report_path, run_name,
-                        video_path=vid_path, plotly_sections=plotly_sections)
+                        video_path=vid_path, plotly_sections=plotly_sections,
+                        adaptive_stats=adaptive_stats_dict if adaptive_stats_dict else None)
     print(f'[ont_qc] HTML report written: {report_path}')
 
     print('[ont_qc] Done.')

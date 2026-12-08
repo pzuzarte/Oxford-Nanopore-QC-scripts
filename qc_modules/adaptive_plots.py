@@ -1,0 +1,242 @@
+"""
+Adaptive sampling (ReadUntil) QC plots.
+
+In MinKNOW 6.x / Dorado, reads rejected by adaptive sampling carry
+end_reason 'data_service_unblock_mux_change', which is distinct from
+'unblock_mux_change' (mux-scan interruptions).  This module uses that
+label to quantify rejection rate, compare rejected vs completed read
+lengths, and -- when a target BED file and genome size are supplied --
+compute an efficiency metric and theoretical enrichment factor.
+"""
+
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+import matplotlib.ticker as mticker
+import seaborn as sns
+
+sns.set_theme(style="darkgrid")
+
+_FIGSIZE = (10, 8)
+_PAL     = sns.color_palette()
+_KEEP_COLOR = _PAL[0]   # blue   - completed reads
+_REJ_COLOR  = _PAL[1]   # orange - adaptively rejected reads
+
+_ADAPTIVE_LABEL = 'data_service_unblock_mux_change'
+_FALLBACK_LABEL = 'unblock_mux_change'
+
+_HG38_GENOME_SIZE = 3_088_286_401
+
+
+def _save(fig, path):
+    fig.savefig(path, bbox_inches='tight', dpi=150)
+    plt.close(fig)
+    return path
+
+
+# ---------------------------------------------------------------------------
+# Detection and stats helpers
+# ---------------------------------------------------------------------------
+
+def detect_adaptive_label(df):
+    """
+    Return the end_reason label used for adaptive-sampling rejections, or None.
+
+    Preference order:
+      1. 'data_service_unblock_mux_change'  (MinKNOW 6.x / Dorado -- unambiguous)
+      2. 'unblock_mux_change'               (older MinKNOW -- mixes mux scans + unblocks)
+    Returns None if end_reason column is absent or neither label is found.
+    """
+    if 'end_reason' not in df.columns:
+        return None
+    reasons = set(df['end_reason'].dropna().unique())
+    if _ADAPTIVE_LABEL in reasons:
+        return _ADAPTIVE_LABEL
+    if _FALLBACK_LABEL in reasons:
+        return _FALLBACK_LABEL
+    return None
+
+
+def compute_target_fraction(bed_path, genome_size=_HG38_GENOME_SIZE):
+    """
+    Compute the fraction of the genome covered by a BED file.
+
+    Parameters
+    ----------
+    bed_path : str
+        Path to BED file (tab-delimited, columns: chrom, start, end [, name, ...]).
+    genome_size : int
+        Total genome length in bp (default: hg38 = 3,088,286,401).
+
+    Returns
+    -------
+    float between 0 and 1, or None on failure.
+    """
+    try:
+        bed = pd.read_csv(
+            bed_path, sep='\t', header=None, comment='#',
+            usecols=[1, 2], names=['start', 'end'],
+        )
+        total_bp = int((bed['end'] - bed['start']).clip(lower=0).sum())
+        frac = total_bp / genome_size
+        print(
+            f'[adaptive] BED target: {total_bp:,} bp / {genome_size:,} bp genome '
+            f'= {frac*100:.2f}% of genome'
+        )
+        return frac
+    except Exception as exc:
+        print(f'[adaptive] Could not read BED file: {exc}')
+        return None
+
+
+def compute_adaptive_stats(df, label, target_fraction=None):
+    """
+    Compute adaptive-sampling summary statistics.
+
+    Parameters
+    ----------
+    df : pd.DataFrame
+    label : str
+        end_reason label for rejected reads (from detect_adaptive_label).
+    target_fraction : float or None
+        Fraction of genome targeted; enables efficiency/enrichment calculation.
+
+    Returns
+    -------
+    dict  (empty dict if label is None or end_reason absent)
+    """
+    if label is None or 'end_reason' not in df.columns:
+        return {}
+
+    total      = len(df)
+    rejected   = df[df['end_reason'] == label]
+    completed  = df[df['end_reason'] == 'signal_positive']
+
+    n_rejected  = len(rejected)
+    rej_rate    = n_rejected / total if total > 0 else 0.0
+
+    med_rej_len  = int(rejected['sequence_length_template'].median())  if n_rejected > 0 else None
+    med_kept_len = int(completed['sequence_length_template'].median()) if len(completed) > 0 else None
+
+    result = {
+        'adaptive_label':  label,
+        'n_rejected':      n_rejected,
+        'rej_rate':        round(rej_rate * 100, 2),
+        'med_rej_length':  med_rej_len,
+        'med_kept_length': med_kept_len,
+        'target_fraction': target_fraction,
+    }
+
+    if target_fraction is not None and 0 < target_fraction < 1:
+        expected_rej    = (1.0 - target_fraction) * 100
+        efficiency      = min((rej_rate / (1.0 - target_fraction)) * 100, 100.0)
+        # Theoretical max enrichment = 1/f (requires alignment to verify actual on-target rate)
+        theo_enrichment = round(1.0 / target_fraction, 1)
+        result.update({
+            'expected_rej_rate':   round(expected_rej, 2),
+            'efficiency':          round(efficiency, 1),
+            'theo_enrichment':     theo_enrichment,
+        })
+
+    return result
+
+
+# ---------------------------------------------------------------------------
+# Plots
+# ---------------------------------------------------------------------------
+
+def plot_rejection_rate_over_time(df, label, outpath, target_fraction=None, bin_min=30):
+    """
+    Line chart of adaptive-sampling rejection rate (%) per time bin.
+
+    An expected-rejection reference line is drawn when target_fraction is supplied.
+    """
+    if label is None or 'end_reason' not in df.columns:
+        return None
+
+    work = df[['start_time', 'end_reason']].copy()
+    bin_s = bin_min * 60
+    work['bin_hr'] = (work['start_time'] // bin_s) * (bin_min / 60.0)
+
+    total_per_bin = work.groupby('bin_hr').size().rename('total')
+    rej_per_bin   = (
+        work[work['end_reason'] == label]
+        .groupby('bin_hr').size().rename('rejected')
+    )
+    bins = total_per_bin.to_frame().join(rej_per_bin, how='left').fillna(0)
+    bins['rej_pct'] = bins['rejected'] / bins['total'] * 100
+
+    fig, ax = plt.subplots(figsize=_FIGSIZE)
+    ax.plot(bins.index, bins['rej_pct'],
+            color=_REJ_COLOR, linewidth=1.8, label='Observed rejection rate')
+
+    if target_fraction is not None and 0 < target_fraction < 1:
+        exp_pct = (1.0 - target_fraction) * 100
+        ax.axhline(
+            exp_pct, color='grey', linestyle='--', linewidth=1.4,
+            label=f'Expected ({target_fraction*100:.1f}% target): {exp_pct:.1f}%',
+        )
+
+    ax.legend(fontsize=11)
+    ax.set_title('Adaptive Sampling: Rejection Rate over Time', fontsize=16)
+    ax.set_xlabel('Run Time (hr)', fontsize=13)
+    ax.set_ylabel(f'Rejection Rate (%) per {bin_min}-min bin', fontsize=12)
+    ax.set_ylim(0, 100)
+    return _save(fig, outpath)
+
+
+def plot_rejected_vs_kept_lengths(df, label, outpath, max_length=None, min_length=None):
+    """
+    KDE overlay comparing read lengths of adaptively rejected vs completed reads.
+
+    Rejected reads should be significantly shorter than completed reads if
+    adaptive sampling is working correctly (early rejection = less wasted pore time).
+    """
+    if label is None or 'end_reason' not in df.columns:
+        return None
+
+    rejected  = df[df['end_reason'] == label]['sequence_length_template'].dropna()
+    completed = df[df['end_reason'] == 'signal_positive']['sequence_length_template'].dropna()
+
+    if rejected.empty or completed.empty:
+        return None
+
+    if max_length is None:
+        max_length = int(np.percentile(completed, 99))
+    if min_length is None:
+        min_length = 0
+
+    rej_clipped  = rejected[(rejected >= min_length) & (rejected <= max_length)]
+    kept_clipped = completed[(completed >= min_length) & (completed <= max_length)]
+
+    med_rej  = int(rejected.median())
+    med_kept = int(completed.median())
+
+    fig, ax = plt.subplots(figsize=_FIGSIZE)
+
+    if len(rej_clipped) > 1:
+        sns.kdeplot(
+            rej_clipped, ax=ax, color=_REJ_COLOR, fill=True, alpha=0.35,
+            label=f'Rejected  (n={len(rejected):,}, median={med_rej:,} bp)',
+            linewidth=1.8,
+        )
+    if len(kept_clipped) > 1:
+        sns.kdeplot(
+            kept_clipped, ax=ax, color=_KEEP_COLOR, fill=True, alpha=0.35,
+            label=f'Completed (n={len(completed):,}, median={med_kept:,} bp)',
+            linewidth=1.8,
+        )
+
+    ax.axvline(med_rej,  color=_REJ_COLOR,  linestyle='--', linewidth=1.2, alpha=0.9)
+    ax.axvline(med_kept, color=_KEEP_COLOR, linestyle='--', linewidth=1.2, alpha=0.9)
+
+    ax.set_title('Adaptive Sampling: Rejected vs Completed Read Lengths', fontsize=16)
+    ax.set_xlabel('Read Length (bp)', fontsize=13)
+    ax.set_ylabel('Density', fontsize=13)
+    ax.legend(fontsize=11)
+    ax.set_xlim(min_length, max_length)
+    ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f'{int(x):,}'))
+
+    return _save(fig, outpath)

@@ -86,7 +86,7 @@ def compute_stats(df, cutoff_length=20000):
     }
 
 
-def write_summary_txt(stats, outpath):
+def write_summary_txt(stats, outpath, adaptive_stats=None):
     """Write a human-readable summary text file."""
     with open(outpath, 'w') as f:
         print(f"Run time:                         {stats['run_time_hr']} hrs", file=f)
@@ -107,3 +107,35 @@ def write_summary_txt(stats, outpath):
         )
         print("\nTop 10 longest PF reads:", file=f)
         print(stats['top10_reads'].to_string(index=True), file=f)
+
+        if adaptive_stats:
+            print("\n--- Adaptive Sampling ---", file=f)
+            print(f"Reads rejected (adaptive):        {adaptive_stats['n_rejected']:,}", file=f)
+            print(f"Rejection rate:                   {adaptive_stats['rej_rate']} %", file=f)
+            if adaptive_stats.get('expected_rej_rate') is not None:
+                print(
+                    f"Expected rejection rate:          {adaptive_stats['expected_rej_rate']} %",
+                    file=f,
+                )
+                print(
+                    f"Adaptive sampling efficiency:     {adaptive_stats['efficiency']} %",
+                    file=f,
+                )
+                print(
+                    f"Theoretical max enrichment:       {adaptive_stats['theo_enrichment']}x",
+                    file=f,
+                )
+                print(
+                    "  (Actual enrichment requires alignment-based on-target rate.)",
+                    file=f,
+                )
+            if adaptive_stats.get('med_rej_length') is not None:
+                print(
+                    f"Median rejected read length:      {adaptive_stats['med_rej_length']:,} bp",
+                    file=f,
+                )
+            if adaptive_stats.get('med_kept_length') is not None:
+                print(
+                    f"Median completed read length:     {adaptive_stats['med_kept_length']:,} bp",
+                    file=f,
+                )

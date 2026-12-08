@@ -292,9 +292,42 @@ _DUTY_TIME_INFO = (
     '</tbody></table>'
 )
 
+_ADAPTIVE_REJECTION_RATE_INFO = (
+    '<p>Fraction of reads per 30-minute bin that were actively rejected by adaptive '
+    'sampling (ReadUntil). In MinKNOW&nbsp;6.x&nbsp;/&nbsp;Dorado these reads carry '
+    '<code>end_reason&nbsp;=&nbsp;data_service_unblock_mux_change</code>.</p>'
+    '<p style="margin-top:8px">The dashed grey line shows the <em>expected</em> rejection '
+    'rate for a perfectly efficient system: 100%&nbsp;&minus;&nbsp;(target&nbsp;fraction&nbsp;%). '
+    'If the observed rate tracks this line the adaptive sampling is working near-optimally. '
+    'A lower-than-expected rate may indicate the model is missing off-target molecules '
+    'before they translocate too far, or that the target regions were not fully loaded '
+    'into the configuration.</p>'
+    '<p style="margin-top:8px">Note: the rejection rate can legitimately drop at the end '
+    'of a run as average molecule length decreases and the classifier has less signal to '
+    'make a decision before a read completes naturally.</p>'
+)
+
+_ADAPTIVE_READ_LENGTHS_INFO = (
+    '<p>Kernel density estimates (KDE) comparing read lengths of adaptively rejected reads '
+    '(orange) and completed reads (blue).</p>'
+    '<p style="margin-top:8px"><strong>What to look for:</strong></p>'
+    '<ul style="margin:4px 0 0 16px">'
+    '<li>Rejected reads should be much <em>shorter</em> than completed reads &mdash; '
+    'this confirms the system is making decisions early, minimising wasted pore time.</li>'
+    '<li>A median rejected length of a few hundred bp is typical for well-functioning '
+    'adaptive sampling with a standard model latency.</li>'
+    '<li>If rejected and completed distributions overlap heavily, the classifier may be '
+    'making late decisions, allowing a large fraction of off-target bases through '
+    'before the unblock voltage is applied.</li>'
+    '</ul>'
+    '<p style="margin-top:8px">Dashed vertical lines mark the median for each group.</p>'
+)
+
 _INFO_TOOLTIPS = {
-    'Read End Reason':          _END_REASON_INFO,
-    'Pore Activity / Duty Time': _DUTY_TIME_INFO,
+    'Read End Reason':                                    _END_REASON_INFO,
+    'Pore Activity / Duty Time':                         _DUTY_TIME_INFO,
+    'Adaptive Sampling: Rejection Rate over Time':       _ADAPTIVE_REJECTION_RATE_INFO,
+    'Adaptive Sampling: Rejected vs Completed Read Lengths': _ADAPTIVE_READ_LENGTHS_INFO,
 }
 
 
@@ -348,6 +381,44 @@ def _stats_table(stats):
     )
 
 
+def _adaptive_stats_table(adaptive_stats):
+    """Render the adaptive sampling summary as an HTML table."""
+    if not adaptive_stats:
+        return ''
+    rows = [
+        ('Reads rejected (adaptive)',
+         f"{adaptive_stats['n_rejected']:,} ({adaptive_stats['rej_rate']} %)"),
+    ]
+    if adaptive_stats.get('expected_rej_rate') is not None:
+        f = adaptive_stats['target_fraction']
+        rows.append(
+            ('Expected rejection rate',
+             f"{adaptive_stats['expected_rej_rate']} % "
+             f"(target {f*100:.2f}% of genome)")
+        )
+        rows.append(('Adaptive sampling efficiency', f"{adaptive_stats['efficiency']} %"))
+        rows.append((
+            'Theoretical max enrichment',
+            f"{adaptive_stats['theo_enrichment']}x "
+            f'<span style="font-size:0.85em;color:#888">'
+            f'(actual enrichment requires alignment)</span>',
+        ))
+    if adaptive_stats.get('med_rej_length') is not None:
+        rows.append(('Median rejected read length',
+                     f"{adaptive_stats['med_rej_length']:,} bp"))
+    if adaptive_stats.get('med_kept_length') is not None:
+        rows.append(('Median completed read length',
+                     f"{adaptive_stats['med_kept_length']:,} bp"))
+
+    tbody = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in rows)
+    return (
+        '<table class="stats-table">'
+        '<thead><tr><th>Metric</th><th>Value</th></tr></thead>'
+        f'<tbody>{tbody}</tbody>'
+        '</table>'
+    )
+
+
 def _top_reads_table(top10_df):
     """Render the top-10 longest reads as a simple HTML table."""
     if top10_df is None or top10_df.empty:
@@ -385,7 +456,7 @@ def _plot_cards(paths_captions, info_tooltips=None):
 # ---------------------------------------------------------------------------
 
 def build_report(stats, plot_registry, outpath, run_name, video_path=None,
-                 plotly_sections=None):
+                 plotly_sections=None, adaptive_stats=None):
     """
     Build a self-contained HTML QC report.
 
@@ -417,6 +488,7 @@ def build_report(stats, plot_registry, outpath, run_name, video_path=None,
         ('throughput',   'Throughput'),
         ('run_health',   'Run Health over Time'),
         ('read_quality', 'Read Quality'),
+        ('adaptive',     'Adaptive Sampling'),
         ('channel_map',  'Flowcell Channel Map'),
         ('barcodes',     'Barcode Analysis'),
         ('duty_time',    'Pore Activity / Duty Time'),
@@ -425,6 +497,22 @@ def build_report(stats, plot_registry, outpath, run_name, video_path=None,
     plotly_sections = plotly_sections or {}
 
     for key, title in section_order:
+        if key == 'adaptive':
+            # Adaptive section: stats table on top, then plots
+            tbl = _adaptive_stats_table(adaptive_stats)
+            plots_html = ''
+            if key in plot_registry and plot_registry[key]:
+                plots_html = (
+                    f'<div style="margin-top: 20px;">'
+                    f'{_plot_cards(plot_registry[key], info_tooltips=_INFO_TOOLTIPS)}'
+                    f'</div>'
+                )
+            if tbl or plots_html:
+                sections_html.append(
+                    _SECTION_TEMPLATE.format(title=title, content=tbl + plots_html)
+                )
+            continue
+
         if key in plotly_sections and plotly_sections[key]:
             # Plotly chart first; any additional static PNGs (e.g. occupancy) follow
             parts = [f'<div class="plotly-card">{plotly_sections[key]}</div>']

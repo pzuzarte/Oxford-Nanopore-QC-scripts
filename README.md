@@ -75,6 +75,8 @@ python ont_qc.py --file sequencing_summary.txt \
 | `--prop` | `2000` | Read length threshold (bp) for the proportion-above-cutoff metric |
 | `--barcodes` | all | Restrict barcode plots: pass an integer for top N (e.g. `--barcodes 12`) or specific barcode names (e.g. `--barcodes barcode01 barcode02`) |
 | `--video` | off | Generate an animated MP4 of per-channel strand activity (requires `ffmpeg`) |
+| `--adaptiveBed` | none | Path to a BED file of target regions. Enables adaptive sampling efficiency and theoretical enrichment metrics in the report |
+| `--genomeSize` | `3088286401` | Total genome size in bp for target-fraction calculation (default: hg38). Used with `--adaptiveBed` |
 
 **Input files** (all auto-detected if in the same directory as the summary file):
 
