@@ -91,6 +91,19 @@ def compute_target_fraction(bed_path, genome_size=_HG38_GENOME_SIZE):
         return None
 
 
+def _n50(lengths_series):
+    """Compute N50 from a Series of read lengths. Returns None if empty."""
+    s = lengths_series.dropna()
+    s = s[s > 0]
+    if s.empty:
+        return None
+    s_sorted = s.sort_values(ascending=False)
+    cumsum = s_sorted.cumsum()
+    threshold = s_sorted.sum() / 2
+    idx = (cumsum >= threshold).idxmax()
+    return int(s_sorted.loc[idx])
+
+
 def compute_adaptive_stats(df, label, target_fraction=None):
     """
     Compute adaptive-sampling summary statistics.
@@ -110,34 +123,67 @@ def compute_adaptive_stats(df, label, target_fraction=None):
     if label is None or 'end_reason' not in df.columns:
         return {}
 
-    total      = len(df)
-    rejected   = df[df['end_reason'] == label]
-    completed  = df[df['end_reason'] == 'signal_positive']
+    total     = len(df)
+    rejected  = df[df['end_reason'] == label]
+    completed = df[df['end_reason'] == 'signal_positive']
 
     n_rejected  = len(rejected)
+    n_completed = len(completed)
     rej_rate    = n_rejected / total if total > 0 else 0.0
 
-    med_rej_len  = int(rejected['sequence_length_template'].median())  if n_rejected > 0 else None
-    med_kept_len = int(completed['sequence_length_template'].median()) if len(completed) > 0 else None
+    rej_lens  = rejected['sequence_length_template']
+    kept_lens = completed['sequence_length_template']
+
+    med_rej_len  = int(rej_lens.median())             if n_rejected > 0  else None
+    med_kept_len = int(kept_lens.median())            if n_completed > 0 else None
+    mean_rej_len = int(round(rej_lens.mean()))        if n_rejected > 0  else None
+    mean_kept_len = int(round(kept_lens.mean()))      if n_completed > 0 else None
+
+    n50_completed = _n50(kept_lens)
+
+    pct_over_1kb = (
+        round(len(kept_lens[kept_lens >= 1000]) / n_completed * 100, 1)
+        if n_completed > 0 else None
+    )
+
+    bases_wasted_mb = round(rej_lens.sum() / 1e6, 1) if n_rejected > 0 else 0.0
+
+    # Decision latency: median rejected length / median sequencing speed (bp/s)
+    decision_latency_s = None
+    if 'sequencing_speed' in df.columns and med_rej_len is not None:
+        speed_vals = completed['sequencing_speed'].dropna()
+        speed_vals = speed_vals[(speed_vals > 10) & (speed_vals < 5000)]
+        if not speed_vals.empty:
+            med_speed = float(speed_vals.median())
+            if med_speed > 0:
+                decision_latency_s = round(med_rej_len / med_speed, 2)
+
+    run_time_hr = round(float(df['start_time'].max()) / 3600, 1)
 
     result = {
-        'adaptive_label':  label,
-        'n_rejected':      n_rejected,
-        'rej_rate':        round(rej_rate * 100, 2),
-        'med_rej_length':  med_rej_len,
-        'med_kept_length': med_kept_len,
-        'target_fraction': target_fraction,
+        'adaptive_label':     label,
+        'n_rejected':         n_rejected,
+        'rej_rate':           round(rej_rate * 100, 2),
+        'med_rej_length':     med_rej_len,
+        'mean_rej_length':    mean_rej_len,
+        'med_kept_length':    med_kept_len,
+        'mean_kept_length':   mean_kept_len,
+        'n50_completed':      n50_completed,
+        'pct_over_1kb':       pct_over_1kb,
+        'bases_wasted_mb':    bases_wasted_mb,
+        'decision_latency_s': decision_latency_s,
+        'run_time_hr':        run_time_hr,
+        'target_fraction':    target_fraction,
     }
 
     if target_fraction is not None and 0 < target_fraction < 1:
         expected_rej    = (1.0 - target_fraction) * 100
         efficiency      = min((rej_rate / (1.0 - target_fraction)) * 100, 100.0)
-        # Theoretical max enrichment = 1/f (requires alignment to verify actual on-target rate)
         theo_enrichment = round(1.0 / target_fraction, 1)
         result.update({
-            'expected_rej_rate':   round(expected_rej, 2),
-            'efficiency':          round(efficiency, 1),
-            'theo_enrichment':     theo_enrichment,
+            'expected_rej_rate': round(expected_rej, 2),
+            'efficiency':        round(efficiency, 1),
+            'theo_enrichment':   theo_enrichment,
         })
 
     return result

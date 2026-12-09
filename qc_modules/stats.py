@@ -110,6 +110,7 @@ def write_summary_txt(stats, outpath, adaptive_stats=None):
 
         if adaptive_stats:
             print("\n--- Adaptive Sampling ---", file=f)
+            print(f"Run time at analysis:             {adaptive_stats.get('run_time_hr', 'N/A')} hr", file=f)
             print(f"Reads rejected (adaptive):        {adaptive_stats['n_rejected']:,}", file=f)
             print(f"Rejection rate:                   {adaptive_stats['rej_rate']} %", file=f)
             if adaptive_stats.get('expected_rej_rate') is not None:
@@ -129,13 +130,43 @@ def write_summary_txt(stats, outpath, adaptive_stats=None):
                     "  (Actual enrichment requires alignment-based on-target rate.)",
                     file=f,
                 )
+            if adaptive_stats.get('bases_wasted_mb') is not None:
+                print(
+                    f"Bases in rejected reads:          {adaptive_stats['bases_wasted_mb']:,} Mb",
+                    file=f,
+                )
+            if adaptive_stats.get('decision_latency_s') is not None:
+                print(
+                    f"Est. decision latency:            {adaptive_stats['decision_latency_s']} s",
+                    file=f,
+                )
             if adaptive_stats.get('med_rej_length') is not None:
                 print(
                     f"Median rejected read length:      {adaptive_stats['med_rej_length']:,} bp",
                     file=f,
                 )
+            if adaptive_stats.get('mean_rej_length') is not None:
+                print(
+                    f"Mean rejected read length:        {adaptive_stats['mean_rej_length']:,} bp",
+                    file=f,
+                )
             if adaptive_stats.get('med_kept_length') is not None:
                 print(
                     f"Median completed read length:     {adaptive_stats['med_kept_length']:,} bp",
+                    file=f,
+                )
+            if adaptive_stats.get('mean_kept_length') is not None:
+                print(
+                    f"Mean completed read length:       {adaptive_stats['mean_kept_length']:,} bp",
+                    file=f,
+                )
+            if adaptive_stats.get('n50_completed') is not None:
+                print(
+                    f"N50 of completed reads:           {adaptive_stats['n50_completed']:,} bp",
+                    file=f,
+                )
+            if adaptive_stats.get('pct_over_1kb') is not None:
+                print(
+                    f"Completed reads > 1 kb:           {adaptive_stats['pct_over_1kb']} %",
                     file=f,
                 )

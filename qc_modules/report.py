@@ -385,17 +385,24 @@ def _adaptive_stats_table(adaptive_stats):
     """Render the adaptive sampling summary as an HTML table."""
     if not adaptive_stats:
         return ''
-    rows = [
-        ('Reads rejected (adaptive)',
-         f"{adaptive_stats['n_rejected']:,} ({adaptive_stats['rej_rate']} %)"),
-    ]
+
+    rows = []
+
+    if adaptive_stats.get('run_time_hr') is not None:
+        rows.append(('Run time at analysis', f"{adaptive_stats['run_time_hr']} hr"))
+
+    rows.append((
+        'Reads rejected (adaptive)',
+        f"{adaptive_stats['n_rejected']:,} ({adaptive_stats['rej_rate']} %)",
+    ))
+
     if adaptive_stats.get('expected_rej_rate') is not None:
-        f = adaptive_stats['target_fraction']
-        rows.append(
-            ('Expected rejection rate',
-             f"{adaptive_stats['expected_rej_rate']} % "
-             f"(target {f*100:.2f}% of genome)")
-        )
+        tf = adaptive_stats['target_fraction']
+        rows.append((
+            'Expected rejection rate',
+            f"{adaptive_stats['expected_rej_rate']} % "
+            f"(target {tf*100:.2f}% of genome)",
+        ))
         rows.append(('Adaptive sampling efficiency', f"{adaptive_stats['efficiency']} %"))
         rows.append((
             'Theoretical max enrichment',
@@ -403,12 +410,36 @@ def _adaptive_stats_table(adaptive_stats):
             f'<span style="font-size:0.85em;color:#888">'
             f'(actual enrichment requires alignment)</span>',
         ))
+
+    if adaptive_stats.get('bases_wasted_mb') is not None:
+        rows.append((
+            'Bases in rejected reads',
+            f"{adaptive_stats['bases_wasted_mb']:,} Mb "
+            f'<span style="font-size:0.85em;color:#888">'
+            f'(pore time cost of late decisions)</span>',
+        ))
+
+    if adaptive_stats.get('decision_latency_s') is not None:
+        rows.append((
+            'Est. GPU decision latency',
+            f"{adaptive_stats['decision_latency_s']} s "
+            f'<span style="font-size:0.85em;color:#888">'
+            f'(median rejected length / sequencing speed; ideal &lt;0.5 s)</span>',
+        ))
+
     if adaptive_stats.get('med_rej_length') is not None:
-        rows.append(('Median rejected read length',
-                     f"{adaptive_stats['med_rej_length']:,} bp"))
+        rows.append(('Median rejected read length', f"{adaptive_stats['med_rej_length']:,} bp"))
+    if adaptive_stats.get('mean_rej_length') is not None:
+        rows.append(('Mean rejected read length',   f"{adaptive_stats['mean_rej_length']:,} bp"))
+
     if adaptive_stats.get('med_kept_length') is not None:
-        rows.append(('Median completed read length',
-                     f"{adaptive_stats['med_kept_length']:,} bp"))
+        rows.append(('Median completed read length', f"{adaptive_stats['med_kept_length']:,} bp"))
+    if adaptive_stats.get('mean_kept_length') is not None:
+        rows.append(('Mean completed read length',   f"{adaptive_stats['mean_kept_length']:,} bp"))
+    if adaptive_stats.get('n50_completed') is not None:
+        rows.append(('N50 of completed reads',       f"{adaptive_stats['n50_completed']:,} bp"))
+    if adaptive_stats.get('pct_over_1kb') is not None:
+        rows.append(('Completed reads &gt; 1 kb',   f"{adaptive_stats['pct_over_1kb']} %"))
 
     tbody = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in rows)
     return (
