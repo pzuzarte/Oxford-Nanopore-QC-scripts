@@ -134,6 +134,9 @@ def run_coverage(bam_pass_dir, force=False):
           flush=True)
 
     if use_mosdepth:
+        # mosdepth summary.txt contains both a "total" (genome-wide) row and a
+        # "total_region" (on-target) row, giving us on-target, off-target, and
+        # actual enrichment from a single run.
         cmd = (
             f"samtools merge -f -@ {THREADS} -b {filelist} {merged} && "
             f"samtools index {merged} && "
@@ -141,11 +144,12 @@ def run_coverage(bam_pass_dir, force=False):
             f"rc=$? ; rm -f {merged} {merged}.bai {filelist} ; exit $rc"
         )
     else:
+        # Fallback: bedcov for on-target, samtools coverage for genome-wide mean.
         cmd = (
             f"samtools merge -f -@ {THREADS} -b {filelist} {merged} && "
             f"samtools index {merged} && "
             f"samtools bedcov {PROM_BED} {merged} > {prefix}.bedcov.txt && "
-            f"samtools flagstat {merged} > {prefix}.flagstat.txt ; "
+            f"samtools coverage {merged} > {prefix}.coverage.txt ; "
             f"rc=$? ; rm -f {merged} {merged}.bai {filelist} ; exit $rc"
         )
 
@@ -170,49 +174,124 @@ def run_coverage(bam_pass_dir, force=False):
 # ---------------------------------------------------------------------------
 # Summary printing
 
+def _parse_mosdepth_summary(summary_path):
+    """
+    Parse mosdepth summary.txt.
+    Returns dict with keys: on_target_mean, on_target_len,
+    genome_mean, genome_len, off_target_mean, enrichment.
+    """
+    rows = {}
+    with open(summary_path) as f:
+        for line in f:
+            parts = line.strip().split('\t')
+            if len(parts) < 4 or parts[0] == 'chrom':
+                continue
+            name = parts[0]
+            rows[name] = {
+                'length': int(parts[1]),
+                'bases':  int(parts[2]),
+                'mean':   float(parts[3]),
+            }
+
+    result = {}
+    if 'total_region' in rows and 'total' in rows:
+        on  = rows['total_region']
+        tot = rows['total']
+        result['on_target_mean'] = on['mean']
+        result['on_target_len']  = on['length']
+        result['genome_mean']    = tot['mean']
+        result['genome_len']     = tot['length']
+        off_len   = tot['length'] - on['length']
+        off_bases = tot['bases']  - on['bases']
+        result['off_target_mean'] = off_bases / off_len if off_len > 0 else 0.0
+        result['enrichment'] = (
+            on['mean'] / result['off_target_mean']
+            if result['off_target_mean'] > 0 else None
+        )
+    return result
+
+
+def _parse_bedcov_coverage(bedcov_path, coverage_path):
+    """
+    Parse samtools bedcov (on-target) and samtools coverage (genome-wide).
+    Returns same keys as _parse_mosdepth_summary.
+    """
+    result = {}
+
+    # On-target from bedcov
+    total_cov_sum = 0.0
+    total_len     = 0
+    n_regions     = 0
+    with open(bedcov_path) as f:
+        for line in f:
+            parts = line.strip().split('\t')
+            if len(parts) >= 4:
+                length = int(parts[2]) - int(parts[1])
+                total_cov_sum += float(parts[3])
+                total_len     += length
+                n_regions     += 1
+    result['on_target_mean'] = total_cov_sum / total_len if total_len > 0 else 0.0
+    result['on_target_len']  = total_len
+    result['n_regions']      = n_regions
+
+    # Genome-wide from samtools coverage
+    # columns: rname startpos endpos numreads covbases coverage meandepth ...
+    if os.path.exists(coverage_path):
+        genome_bases = 0.0
+        genome_len   = 0
+        with open(coverage_path) as f:
+            for line in f:
+                if line.startswith('#'):
+                    continue
+                parts = line.strip().split('\t')
+                if len(parts) >= 7:
+                    chrom_len  = int(parts[2])
+                    mean_depth = float(parts[6])
+                    genome_bases += mean_depth * chrom_len
+                    genome_len   += chrom_len
+        if genome_len > 0:
+            result['genome_len']  = genome_len
+            result['genome_mean'] = genome_bases / genome_len
+            off_len   = genome_len - total_len
+            off_bases = genome_bases - total_cov_sum
+            result['off_target_mean'] = off_bases / off_len if off_len > 0 else 0.0
+            result['enrichment'] = (
+                result['on_target_mean'] / result['off_target_mean']
+                if result['off_target_mean'] > 0 else None
+            )
+    return result
+
+
 def _print_summary(run_id, local_out):
     print(f"\n--- {run_id} ---", flush=True)
 
-    # mosdepth summary
+    # mosdepth path
     summary = os.path.join(local_out, f"cov_{run_id}.mosdepth.summary.txt")
     if os.path.exists(summary):
-        with open(summary) as f:
-            lines = f.readlines()
-        # Print the total_region row which summarises all target bases
-        print(f"  {'chrom':<20} {'length':>12} {'bases':>12} {'mean':>8} {'min':>6} {'max':>6}")
-        for line in lines[1:]:  # skip header
-            parts = line.strip().split('\t')
-            if len(parts) >= 6:
-                print(f"  {parts[0]:<20} {parts[1]:>12} {parts[2]:>12} "
-                      f"{float(parts[3]):>8.1f} {parts[4]:>6} {parts[5]:>6}")
+        stats = _parse_mosdepth_summary(summary)
+        if stats:
+            print(f"  Mean on-target coverage:  {stats['on_target_mean']:.1f}x")
+            print(f"  Mean off-target coverage: {stats['off_target_mean']:.2f}x")
+            if stats.get('enrichment') is not None:
+                print(f"  Actual enrichment:        {stats['enrichment']:.1f}x")
+            print(f"  Genome-wide mean depth:   {stats['genome_mean']:.2f}x")
+            print(f"  Target region length:     {stats['on_target_len']:,} bp")
         return
 
-    # samtools bedcov fallback
-    bedcov = os.path.join(local_out, f"cov_{run_id}.bedcov.txt")
+    # samtools bedcov + coverage fallback
+    bedcov   = os.path.join(local_out, f"cov_{run_id}.bedcov.txt")
+    coverage = os.path.join(local_out, f"cov_{run_id}.coverage.txt")
     if os.path.exists(bedcov):
-        total_cov_sum = 0.0
-        total_len     = 0
-        n_regions     = 0
-        with open(bedcov) as f:
-            for line in f:
-                parts = line.strip().split('\t')
-                if len(parts) >= 4:
-                    length = int(parts[2]) - int(parts[1])
-                    cov_sum = float(parts[3])
-                    total_cov_sum += cov_sum
-                    total_len     += length
-                    n_regions     += 1
-        mean_cov = total_cov_sum / total_len if total_len > 0 else 0.0
-        print(f"  Regions assessed:        {n_regions:,}")
-        print(f"  Target bases assessed:   {total_len:,} bp")
-        print(f"  Mean on-target coverage: {mean_cov:.1f}x")
-
-    flagstat = os.path.join(local_out, f"cov_{run_id}.flagstat.txt")
-    if os.path.exists(flagstat):
-        with open(flagstat) as f:
-            print(f"\n  flagstat:")
-            for line in f:
-                print(f"    {line.rstrip()}")
+        stats = _parse_bedcov_coverage(bedcov, coverage)
+        print(f"  Regions assessed:         {stats.get('n_regions', 'N/A'):,}")
+        print(f"  Target region length:     {stats['on_target_len']:,} bp")
+        print(f"  Mean on-target coverage:  {stats['on_target_mean']:.1f}x")
+        if 'off_target_mean' in stats:
+            print(f"  Mean off-target coverage: {stats['off_target_mean']:.2f}x")
+        if stats.get('enrichment') is not None:
+            print(f"  Actual enrichment:        {stats['enrichment']:.1f}x")
+        if 'genome_mean' in stats:
+            print(f"  Genome-wide mean depth:   {stats['genome_mean']:.2f}x")
 
 
 # ---------------------------------------------------------------------------
