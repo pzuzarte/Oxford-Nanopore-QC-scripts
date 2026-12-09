@@ -5,14 +5,16 @@ on_target_coverage.py
 Compute on-target coverage for adaptive sampling runs on the PromethION.
 Run from the cluster.  Requires SSH key access to the PromethION.
 
-For each run found under DATA_ROOT on the PromethION:
+For each run directory supplied:
   1. Merges all bam_pass/*.bam files
   2. Runs mosdepth (preferred) or samtools bedcov (fallback)
   3. Rsyncs results back to OUT_DIR on the cluster
 
 Usage:
-    python on_target_coverage.py [--force]
+    python on_target_coverage.py /data/run1 /data/run2 ... [--force]
 
+    Each positional argument is the run directory on the PromethION
+    (the parent of bam_pass/).
     --force   re-run even if output already exists for a run
 """
 
@@ -24,7 +26,6 @@ import sys
 
 PROM_HOST  = "prom@10.13.3.129"
 SSH_KEY    = os.path.expanduser("~/.ssh/id_ont_prom")
-DATA_ROOT  = "/data"
 BED_SRC    = "/.mounts/labs/simpsonlab/users/pzuzarte/adaptiveBED"
 PROM_BED   = "/tmp/ont_adaptive_target.bed"
 OUT_DIR    = "/.mounts/labs/simpsonlab/users/pzuzarte/coverage"
@@ -35,9 +36,11 @@ THREADS    = 8
 # SSH / rsync helpers
 
 def _ssh(cmd, timeout=3600):
+    # Use a login shell so PATH includes samtools and other tools installed
+    # via package manager or MinKNOW's bundled binaries.
     r = subprocess.run(
         ["ssh", "-i", SSH_KEY, "-o", "ConnectTimeout=30",
-         "-o", "BatchMode=yes", PROM_HOST, "bash", "-c", cmd],
+         "-o", "BatchMode=yes", PROM_HOST, "bash", "-lc", cmd],
         capture_output=True, text=True, timeout=timeout,
     )
     return r.stdout.strip(), r.stderr.strip(), r.returncode
@@ -59,17 +62,6 @@ def _rsync_from_prom(remote_glob, local_dir):
         capture_output=True, text=True,
     )
     return r.returncode, r.stderr
-
-
-# ---------------------------------------------------------------------------
-# Run discovery
-
-def find_bam_pass_dirs():
-    """Return list of bam_pass directories found under DATA_ROOT."""
-    stdout, _, _ = _ssh(
-        f"find {DATA_ROOT} -maxdepth 5 -type d -name 'bam_pass' 2>/dev/null"
-    )
-    return [d for d in stdout.splitlines() if d.strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -297,18 +289,25 @@ def _print_summary(run_id, local_out):
 # ---------------------------------------------------------------------------
 
 def main():
-    parser = argparse.ArgumentParser(description="On-target coverage for adaptive sampling runs")
+    parser = argparse.ArgumentParser(
+        description="On-target coverage for adaptive sampling runs",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "Each RUN_DIR is the run directory on the PromethION "
+            "(parent of bam_pass/).\n"
+            "Example:\n"
+            "  python on_target_coverage.py /data/run1 /data/run2"
+        ),
+    )
+    parser.add_argument("run_dirs", nargs="+", metavar="RUN_DIR",
+                        help="Run directory on the PromethION (parent of bam_pass/)")
     parser.add_argument("--force", action="store_true",
                         help="Re-run even if output already exists")
     args = parser.parse_args()
 
-    print("[coverage] Searching for runs on PromethION...", flush=True)
-    bam_dirs = find_bam_pass_dirs()
-    if not bam_dirs:
-        print("[coverage] No bam_pass directories found under /data", flush=True)
-        sys.exit(1)
+    bam_dirs = [d.rstrip("/") + "/bam_pass" for d in args.run_dirs]
 
-    print(f"[coverage] Found {len(bam_dirs)} run(s):", flush=True)
+    print(f"[coverage] Processing {len(bam_dirs)} run(s):", flush=True)
     for d in bam_dirs:
         print(f"  {d}", flush=True)
 
