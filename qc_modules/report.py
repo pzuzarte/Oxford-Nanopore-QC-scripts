@@ -459,7 +459,11 @@ def _adaptive_stats_table(adaptive_stats):
         if adaptive_stats.get('genome_mean') is not None:
             rows.append(('Genome-wide mean depth', f"{adaptive_stats['genome_mean']:.2f}x"))
         if adaptive_stats.get('on_target_read_len') is not None:
-            rows.append(('Mean on-target read length', f"{int(adaptive_stats['on_target_read_len']):,} bp"))
+            rows.append(('Mean on-target read length',   f"{int(adaptive_stats['on_target_read_len']):,} bp"))
+        if adaptive_stats.get('on_target_read_len_median') is not None:
+            rows.append(('Median on-target read length', f"{adaptive_stats['on_target_read_len_median']:,} bp"))
+        if adaptive_stats.get('on_target_read_len_n50') is not None:
+            rows.append(('On-target read N50',           f"{adaptive_stats['on_target_read_len_n50']:,} bp"))
 
     tbody = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in rows)
     return (

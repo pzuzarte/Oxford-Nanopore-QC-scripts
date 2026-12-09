@@ -105,14 +105,16 @@ def load_coverage_stats(coverage_dir, bed_path=None):
             result['off_target_mean'] = round(off_mean, 2)
             result['enrichment']      = round(enrichment, 1) if enrichment is not None else None
 
-    # --- Mean on-target read length ------------------------------------------
+    # --- On-target read length stats (mean, median, N50) ---------------------
     if os.path.exists(readlen_path):
         try:
-            with open(readlen_path) as fh:
-                val = float(fh.read().strip())
-            if val > 0:
-                result['on_target_read_len'] = round(val, 0)
-        except (ValueError, OSError):
+            parts = open(readlen_path).read().strip().split()
+            mean_rl, median_rl, n50_rl = float(parts[0]), int(parts[1]), int(parts[2])
+            if mean_rl > 0:
+                result['on_target_read_len']        = round(mean_rl, 0)
+                result['on_target_read_len_median'] = median_rl
+                result['on_target_read_len_n50']    = n50_rl
+        except (ValueError, OSError, IndexError):
             pass
 
     return result

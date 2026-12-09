@@ -198,3 +198,13 @@ def write_summary_txt(stats, outpath, adaptive_stats=None):
                         f"Mean on-target read length:       {int(adaptive_stats['on_target_read_len']):,} bp",
                         file=f,
                     )
+                if adaptive_stats.get('on_target_read_len_median') is not None:
+                    print(
+                        f"Median on-target read length:     {adaptive_stats['on_target_read_len_median']:,} bp",
+                        file=f,
+                    )
+                if adaptive_stats.get('on_target_read_len_n50') is not None:
+                    print(
+                        f"On-target read N50:               {adaptive_stats['on_target_read_len_n50']:,} bp",
+                        file=f,
+                    )

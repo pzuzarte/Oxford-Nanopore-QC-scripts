@@ -164,9 +164,22 @@ def run_coverage(bam_pass_dir, force=False, bed_ncols=3):
             # args are treated as region strings, not BAM files.
             # Run view on each BAM individually via xargs -I{} and pipe
             # all SAM records to a single awk for the mean read length.
+            # samtools view only accepts ONE input BAM; extra positional
+            # args are treated as region strings, not BAM files.
+            # Run view on each BAM individually via xargs -I{} and pipe
+            # all SAM records through sort+awk to compute mean, median, N50.
             f"( find {bam_pass_dir} -name '*.bam' -print0"
             f" | xargs -0 -I{{}} {ST} view -L {PROM_BED} -F 4 {{}} 2>/dev/null )"
-            f" | awk '{{sum+=length($10); n++}} END {{if(n>0) print sum/n; else print 0}}'"
+            f" | awk '{{print length($10)}}'"
+            f" | sort -n"
+            f" | awk 'BEGIN{{n=0;sum=0}}"
+            f" {{a[n++]=$1;sum+=$1}}"
+            f" END{{if(n==0){{print \"0 0 0\";exit}};"
+            f"mean=sum/n;"
+            f"if(n%2==1)median=a[int(n/2)];else median=(a[n/2-1]+a[n/2])/2;"
+            f"target=sum*0.5;cumsum=0;n50=0;"
+            f"for(i=n-1;i>=0;i--){{cumsum+=a[i];if(cumsum>=target){{n50=a[i];break}}}};"
+            f"printf \"%.1f %d %d\\n\",mean,median,n50}}'"
             f" > {prefix}.ontarget_readlen.txt"
         )
 
@@ -321,11 +334,13 @@ def _print_summary(run_id, local_out, bed_ncols=3):
         readlen_file = os.path.join(local_out, f"cov_{run_id}.ontarget_readlen.txt")
         if os.path.exists(readlen_file):
             try:
-                with open(readlen_file) as f:
-                    val = float(f.read().strip())
-                if val > 0:
-                    print(f"  Mean on-target read len:  {val:.0f} bp")
-            except (ValueError, OSError):
+                parts = open(readlen_file).read().strip().split()
+                mean_rl, median_rl, n50_rl = float(parts[0]), int(parts[1]), int(parts[2])
+                if mean_rl > 0:
+                    print(f"  Mean on-target read len:  {mean_rl:.0f} bp")
+                    print(f"  Median on-target read len:{median_rl:,} bp")
+                    print(f"  On-target read N50:       {n50_rl:,} bp")
+            except (ValueError, OSError, IndexError):
                 pass
 
 
