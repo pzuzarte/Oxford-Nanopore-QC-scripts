@@ -30,6 +30,7 @@ BED_SRC    = "/.mounts/labs/simpsonlab/users/pzuzarte/adaptiveBED"
 PROM_BED   = "/tmp/ont_adaptive_target.bed"
 OUT_DIR    = "/.mounts/labs/simpsonlab/users/pzuzarte/coverage"
 THREADS    = 8
+SAMTOOLS   = "/home/linuxbrew/.linuxbrew/Cellar/samtools/1.21/bin/samtools"
 
 
 # ---------------------------------------------------------------------------
@@ -84,7 +85,7 @@ def sync_bed():
 # Coverage calculation
 
 def _has_mosdepth():
-    _, _, rc = _ssh("which mosdepth 2>/dev/null")
+    _, _, rc = _ssh("which mosdepth >/dev/null 2>&1")
     return rc == 0
 
 
@@ -125,23 +126,21 @@ def run_coverage(bam_pass_dir, force=False):
     print(f"[coverage] {run_id} -- merging + {tool} (this may take a while)...",
           flush=True)
 
+    ST = SAMTOOLS
     if use_mosdepth:
-        # mosdepth summary.txt contains both a "total" (genome-wide) row and a
-        # "total_region" (on-target) row, giving us on-target, off-target, and
-        # actual enrichment from a single run.
         cmd = (
-            f"samtools merge -f -@ {THREADS} -b {filelist} {merged} && "
-            f"samtools index {merged} && "
+            f"{ST} merge -f -@ {THREADS} -b {filelist} {merged} && "
+            f"{ST} index {merged} && "
             f"mosdepth --by {PROM_BED} --no-abbrev -t {THREADS} {prefix} {merged} ; "
             f"rc=$? ; rm -f {merged} {merged}.bai {filelist} ; exit $rc"
         )
     else:
         # Fallback: bedcov for on-target, samtools coverage for genome-wide mean.
         cmd = (
-            f"samtools merge -f -@ {THREADS} -b {filelist} {merged} && "
-            f"samtools index {merged} && "
-            f"samtools bedcov {PROM_BED} {merged} > {prefix}.bedcov.txt && "
-            f"samtools coverage {merged} > {prefix}.coverage.txt ; "
+            f"{ST} merge -f -@ {THREADS} -b {filelist} {merged} && "
+            f"{ST} index {merged} && "
+            f"{ST} bedcov {PROM_BED} {merged} > {prefix}.bedcov.txt && "
+            f"{ST} coverage {merged} > {prefix}.coverage.txt ; "
             f"rc=$? ; rm -f {merged} {merged}.bai {filelist} ; exit $rc"
         )
 
