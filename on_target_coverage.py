@@ -69,6 +69,19 @@ def _rsync_from_prom(remote_glob, local_dir):
 # ---------------------------------------------------------------------------
 # BED sync
 
+def _bed_ncols():
+    """Return the number of columns in the target BED file."""
+    beds = sorted(glob.glob(os.path.join(BED_SRC, "*.bed")))
+    if not beds:
+        return 3
+    with open(beds[0]) as f:
+        for line in f:
+            line = line.strip()
+            if line and not line.startswith(('#', 'track', 'browser')):
+                return len(line.split('\t'))
+    return 3
+
+
 def sync_bed():
     beds = sorted(glob.glob(os.path.join(BED_SRC, "*.bed")))
     if not beds:
@@ -98,7 +111,7 @@ def _count_bams(bam_pass_dir):
         return 0
 
 
-def run_coverage(bam_pass_dir, force=False):
+def run_coverage(bam_pass_dir, force=False, bed_ncols=3):
     run_id    = os.path.basename(os.path.dirname(bam_pass_dir))
     local_out = os.path.join(OUT_DIR, run_id)
     prefix    = f"/tmp/cov_{run_id}"
@@ -107,7 +120,7 @@ def run_coverage(bam_pass_dir, force=False):
     if not force and os.path.isdir(local_out) and os.listdir(local_out):
         print(f"[coverage] {run_id} -- output exists, skipping (--force to rerun)",
               flush=True)
-        _print_summary(run_id, local_out)
+        _print_summary(run_id, local_out, bed_ncols=bed_ncols)
         return
 
     n_bams = _count_bams(bam_pass_dir)
@@ -162,7 +175,7 @@ def run_coverage(bam_pass_dir, force=False):
     # Clean up remote temp files
     _ssh(f"rm -f {prefix}.*")
 
-    _print_summary(run_id, local_out)
+    _print_summary(run_id, local_out, bed_ncols=bed_ncols)
 
 
 # ---------------------------------------------------------------------------
@@ -205,25 +218,29 @@ def _parse_mosdepth_summary(summary_path):
     return result
 
 
-def _parse_bedcov_coverage(bedcov_path, coverage_path):
+def _parse_bedcov_coverage(bedcov_path, coverage_path, bed_ncols=3):
     """
     Parse samtools bedcov (on-target) and samtools coverage (genome-wide).
     Returns same keys as _parse_mosdepth_summary.
+
+    bed_ncols: number of columns in the original BED file.  bedcov appends
+    one depth column per input BAM after all BED columns, so depth values
+    start at index bed_ncols.
     """
     result = {}
 
     # On-target from bedcov.
     # With multiple input BAMs, samtools bedcov emits one depth column per BAM;
-    # sum all columns from index 3 onwards to get total base count per region.
+    # sum all depth columns (starting at bed_ncols) per region.
     total_cov_sum = 0.0
     total_len     = 0
     n_regions     = 0
     with open(bedcov_path) as f:
         for line in f:
             parts = line.strip().split('\t')
-            if len(parts) >= 4:
+            if len(parts) > bed_ncols:
                 length = int(parts[2]) - int(parts[1])
-                depth  = sum(float(x) for x in parts[3:] if x)
+                depth  = sum(float(x) for x in parts[bed_ncols:] if x)
                 total_cov_sum += depth
                 total_len     += length
                 n_regions     += 1
@@ -259,7 +276,7 @@ def _parse_bedcov_coverage(bedcov_path, coverage_path):
     return result
 
 
-def _print_summary(run_id, local_out):
+def _print_summary(run_id, local_out, bed_ncols=3):
     print(f"\n--- {run_id} ---", flush=True)
 
     # mosdepth path
@@ -279,7 +296,7 @@ def _print_summary(run_id, local_out):
     bedcov   = os.path.join(local_out, f"cov_{run_id}.bedcov.txt")
     coverage = os.path.join(local_out, f"cov_{run_id}.coverage.txt")
     if os.path.exists(bedcov):
-        stats = _parse_bedcov_coverage(bedcov, coverage)
+        stats = _parse_bedcov_coverage(bedcov, coverage, bed_ncols=bed_ncols)
         print(f"  Regions assessed:         {stats.get('n_regions', 'N/A'):,}")
         print(f"  Target region length:     {stats['on_target_len']:,} bp")
         print(f"  Mean on-target coverage:  {stats['on_target_mean']:.1f}x")
@@ -313,6 +330,9 @@ def main():
     sync_bed()
     os.makedirs(OUT_DIR, exist_ok=True)
 
+    bed_ncols = _bed_ncols()
+    print(f"[coverage] BED file has {bed_ncols} columns", flush=True)
+
     print(f"[coverage] Processing {len(args.run_dirs)} run(s):", flush=True)
     for run_dir in args.run_dirs:
         run_dir = run_dir.rstrip("/")
@@ -325,7 +345,7 @@ def main():
                   flush=True)
             continue
         print(f"  {bam_pass}", flush=True)
-        run_coverage(bam_pass, force=args.force)
+        run_coverage(bam_pass, force=args.force, bed_ncols=bed_ncols)
 
     print(f"\n[coverage] Done. Results in {OUT_DIR}", flush=True)
 
