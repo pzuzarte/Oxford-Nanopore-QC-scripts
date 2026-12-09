@@ -100,7 +100,6 @@ def _count_bams(bam_pass_dir):
 def run_coverage(bam_pass_dir, force=False):
     run_id    = os.path.basename(os.path.dirname(bam_pass_dir))
     local_out = os.path.join(OUT_DIR, run_id)
-    merged    = f"/tmp/cov_{run_id}.bam"
     prefix    = f"/tmp/cov_{run_id}"
 
     # Skip if already done
@@ -117,36 +116,39 @@ def run_coverage(bam_pass_dir, force=False):
 
     print(f"[coverage] {run_id} -- {n_bams} BAMs found", flush=True)
 
-    # Write a filelist on the PromethION to avoid ARG_MAX limits
-    filelist = f"/tmp/cov_{run_id}_bams.txt"
-    _ssh(f"ls {bam_pass_dir}/*.bam > {filelist}")
-
     use_mosdepth = _has_mosdepth()
-    tool = "mosdepth" if use_mosdepth else "samtools bedcov"
-    print(f"[coverage] {run_id} -- merging + {tool} (this may take a while)...",
-          flush=True)
-
     ST = SAMTOOLS
+
     if use_mosdepth:
+        # mosdepth needs a single merged+indexed BAM
+        merged   = f"{prefix}.bam"
+        filelist = f"{prefix}_bams.txt"
+        print(f"[coverage] {run_id} -- merging + mosdepth (this may take a while)...",
+              flush=True)
         cmd = (
+            f"ls {bam_pass_dir}/*.bam > {filelist} && "
             f"{ST} merge -f -@ {THREADS} -b {filelist} {merged} && "
             f"{ST} index {merged} && "
             f"mosdepth --by {PROM_BED} --no-abbrev -t {THREADS} {prefix} {merged} ; "
             f"rc=$? ; rm -f {merged} {merged}.bai {filelist} ; exit $rc"
         )
     else:
-        # Fallback: bedcov for on-target, samtools coverage for genome-wide mean.
+        # Pass all BAMs directly -- bedcov and coverage both accept multiple
+        # input files and aggregate without a merge step.
+        # With 85 BAMs the glob stays well within ARG_MAX.
+        print(f"[coverage] {run_id} -- running samtools bedcov (this may take a while)...",
+              flush=True)
         cmd = (
-            f"{ST} merge -f -@ {THREADS} -b {filelist} {merged} && "
-            f"{ST} index {merged} && "
-            f"{ST} bedcov {PROM_BED} {merged} > {prefix}.bedcov.txt && "
-            f"{ST} coverage {merged} > {prefix}.coverage.txt ; "
-            f"rc=$? ; rm -f {merged} {merged}.bai {filelist} ; exit $rc"
+            f"{ST} bedcov {PROM_BED} {bam_pass_dir}/*.bam"
+            f" > {prefix}.bedcov.txt && "
+            f"{ST} coverage {bam_pass_dir}/*.bam"
+            f" > {prefix}.coverage.txt"
         )
 
-    _, stderr, rc = _ssh(cmd, timeout=7200)
+    stdout, stderr, rc = _ssh(cmd, timeout=7200)
     if rc != 0:
-        print(f"[coverage] {run_id} -- ERROR: {stderr[:500]}", flush=True)
+        err_msg = (stderr or stdout)[:1000]
+        print(f"[coverage] {run_id} -- ERROR: {err_msg}", flush=True)
         return
 
     # Fetch results
@@ -209,7 +211,9 @@ def _parse_bedcov_coverage(bedcov_path, coverage_path):
     """
     result = {}
 
-    # On-target from bedcov
+    # On-target from bedcov.
+    # With multiple input BAMs, samtools bedcov emits one depth column per BAM;
+    # sum all columns from index 3 onwards to get total base count per region.
     total_cov_sum = 0.0
     total_len     = 0
     n_regions     = 0
@@ -218,7 +222,8 @@ def _parse_bedcov_coverage(bedcov_path, coverage_path):
             parts = line.strip().split('\t')
             if len(parts) >= 4:
                 length = int(parts[2]) - int(parts[1])
-                total_cov_sum += float(parts[3])
+                depth  = sum(float(x) for x in parts[3:] if x)
+                total_cov_sum += depth
                 total_len     += length
                 n_regions     += 1
     result['on_target_mean'] = total_cov_sum / total_len if total_len > 0 else 0.0
