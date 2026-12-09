@@ -22,7 +22,7 @@ import os
 import subprocess
 import sys
 
-PROM_HOST  = "prom@PC24B242"
+PROM_HOST  = "prom@10.13.3.129"
 SSH_KEY    = os.path.expanduser("~/.ssh/id_ont_prom")
 DATA_ROOT  = "/data"
 BED_SRC    = "/.mounts/labs/simpsonlab/users/pzuzarte/adaptiveBED"
