@@ -170,3 +170,31 @@ def write_summary_txt(stats, outpath, adaptive_stats=None):
                     f"Completed reads > 1 kb:           {adaptive_stats['pct_over_1kb']} %",
                     file=f,
                 )
+            if adaptive_stats.get('on_target_mean') is not None:
+                print("", file=f)
+                print("On-target coverage", file=f)
+                print("-" * 40, file=f)
+                print(
+                    f"Mean on-target depth:             {adaptive_stats['on_target_mean']:.1f}x",
+                    file=f,
+                )
+                if adaptive_stats.get('off_target_mean') is not None:
+                    print(
+                        f"Mean off-target depth:            {adaptive_stats['off_target_mean']:.2f}x",
+                        file=f,
+                    )
+                if adaptive_stats.get('enrichment') is not None:
+                    print(
+                        f"Actual enrichment:                {adaptive_stats['enrichment']:.1f}x",
+                        file=f,
+                    )
+                if adaptive_stats.get('genome_mean') is not None:
+                    print(
+                        f"Genome-wide mean depth:           {adaptive_stats['genome_mean']:.2f}x",
+                        file=f,
+                    )
+                if adaptive_stats.get('on_target_read_len') is not None:
+                    print(
+                        f"Mean on-target read length:       {int(adaptive_stats['on_target_read_len']):,} bp",
+                        file=f,
+                    )

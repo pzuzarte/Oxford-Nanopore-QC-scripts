@@ -176,6 +176,15 @@ def parse_args():
             '--adaptiveBed (default: 3,088,286,401 = hg38).'
         ),
     )
+    p.add_argument(
+        '--coverageDir', type=str, default=None,
+        help=(
+            'Path to the per-run output directory produced by on_target_coverage.py. '
+            'When provided alongside an adaptive sampling run, on-target coverage, '
+            'off-target coverage, actual enrichment, and mean on-target read length '
+            'are added to the report.'
+        ),
+    )
 
     return p.parse_args()
 
@@ -238,7 +247,7 @@ def main():
     args = parse_args()
 
     # Heavy imports deferred until after arg parsing so --help is instant.
-    from qc_modules import loader, stats, seq_plots, barcode_plots, duty_plots, throughput_plots, report, adaptive_plots
+    from qc_modules import loader, stats, seq_plots, barcode_plots, duty_plots, throughput_plots, report, adaptive_plots, coverage
 
     # --- Resolve input files ------------------------------------------------
     summary_file = args.file or loader.find_summary_file()
@@ -287,6 +296,22 @@ def main():
         adaptive_stats_dict = adaptive_plots.compute_adaptive_stats(
             df, adaptive_label, target_fraction=target_fraction
         )
+
+    # Load on-target coverage stats if a coverage directory was provided.
+    coverage_stats = None
+    if args.coverageDir:
+        coverage_stats = coverage.load_coverage_stats(
+            args.coverageDir, bed_path=args.adaptiveBed
+        )
+        if coverage_stats:
+            print(
+                f'[ont_qc] Coverage stats loaded: '
+                f'{coverage_stats["on_target_mean"]}x on-target, '
+                f'enrichment {coverage_stats.get("enrichment", "N/A")}x'
+            )
+            adaptive_stats_dict.update(coverage_stats)
+        else:
+            print(f'[ont_qc] WARNING: no bedcov file found in {args.coverageDir}')
 
     stats.write_summary_txt(run_stats, p(outdir, run_name, 'summary.txt'),
                             adaptive_stats=adaptive_stats_dict if adaptive_stats_dict else None)

@@ -441,6 +441,26 @@ def _adaptive_stats_table(adaptive_stats):
     if adaptive_stats.get('pct_over_1kb') is not None:
         rows.append(('Completed reads &gt; 1 kb',   f"{adaptive_stats['pct_over_1kb']} %"))
 
+    # On-target coverage (from on_target_coverage.py output via --coverageDir)
+    if adaptive_stats.get('on_target_mean') is not None:
+        rows.append(('<b>On-target coverage</b>', ''))
+        rows.append(('Mean on-target depth',  f"{adaptive_stats['on_target_mean']:.1f}x"))
+        if adaptive_stats.get('off_target_mean') is not None:
+            rows.append(('Mean off-target depth', f"{adaptive_stats['off_target_mean']:.2f}x"))
+        if adaptive_stats.get('enrichment') is not None:
+            rows.append((
+                'Actual enrichment',
+                f"{adaptive_stats['enrichment']:.1f}x "
+                f'<span style="font-size:0.85em;color:#888">'
+                f'(vs theoretical {adaptive_stats.get("theo_enrichment", "N/A")}x max)</span>'
+                if adaptive_stats.get('theo_enrichment') else
+                f"{adaptive_stats['enrichment']:.1f}x",
+            ))
+        if adaptive_stats.get('genome_mean') is not None:
+            rows.append(('Genome-wide mean depth', f"{adaptive_stats['genome_mean']:.2f}x"))
+        if adaptive_stats.get('on_target_read_len') is not None:
+            rows.append(('Mean on-target read length', f"{int(adaptive_stats['on_target_read_len']):,} bp"))
+
     tbody = ''.join(f'<tr><td>{k}</td><td>{v}</td></tr>' for k, v in rows)
     return (
         '<table class="stats-table">'
