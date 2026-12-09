@@ -21,6 +21,7 @@ Usage:
 import argparse
 import glob
 import os
+import shlex
 import subprocess
 import sys
 
@@ -37,11 +38,11 @@ SAMTOOLS   = "/home/linuxbrew/.linuxbrew/Cellar/samtools/1.21/bin/samtools"
 # SSH / rsync helpers
 
 def _ssh(cmd, timeout=3600):
-    # Use a login shell so PATH includes samtools and other tools installed
-    # via package manager or MinKNOW's bundled binaries.
+    # Pass the entire "bash -lc 'CMD'" as one SSH argument so bash receives
+    # the full command string as its -c argument, not just the first word.
     r = subprocess.run(
         ["ssh", "-i", SSH_KEY, "-o", "ConnectTimeout=30",
-         "-o", "BatchMode=yes", PROM_HOST, "bash", "-lc", cmd],
+         "-o", "BatchMode=yes", PROM_HOST, f"bash -lc {shlex.quote(cmd)}"],
         capture_output=True, text=True, timeout=timeout,
     )
     return r.stdout.strip(), r.stderr.strip(), r.returncode
