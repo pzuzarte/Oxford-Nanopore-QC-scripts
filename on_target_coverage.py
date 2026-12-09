@@ -156,7 +156,12 @@ def run_coverage(bam_pass_dir, force=False, bed_ncols=3):
             f"{ST} bedcov {PROM_BED} {bam_pass_dir}/*.bam"
             f" > {prefix}.bedcov.txt && "
             f"{ST} coverage {bam_pass_dir}/*.bam"
-            f" > {prefix}.coverage.txt"
+            f" > {prefix}.coverage.txt && "
+            # Mean read length for on-target reads: filter to BED regions,
+            # then measure SEQ column (field 10) length per record.
+            f"{ST} view -L {PROM_BED} -F 4 {bam_pass_dir}/*.bam"
+            f" | awk '{{sum+=length($10); n++}} END {{if(n>0) print sum/n; else print 0}}'"
+            f" > {prefix}.ontarget_readlen.txt"
         )
 
     stdout, stderr, rc = _ssh(cmd, timeout=7200)
@@ -306,6 +311,15 @@ def _print_summary(run_id, local_out, bed_ncols=3):
             print(f"  Actual enrichment:        {stats['enrichment']:.1f}x")
         if 'genome_mean' in stats:
             print(f"  Genome-wide mean depth:   {stats['genome_mean']:.2f}x")
+
+        readlen_file = os.path.join(local_out, f"cov_{run_id}.ontarget_readlen.txt")
+        if os.path.exists(readlen_file):
+            try:
+                with open(readlen_file) as f:
+                    val = float(f.read().strip())
+                print(f"  Mean on-target read len:  {val:.0f} bp")
+            except (ValueError, OSError):
+                pass
 
 
 # ---------------------------------------------------------------------------
