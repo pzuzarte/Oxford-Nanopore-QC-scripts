@@ -157,13 +157,18 @@ def run_coverage(bam_pass_dir, force=False, bed_ncols=3):
             f" > {prefix}.bedcov.txt && "
             f"{ST} coverage {bam_pass_dir}/*.bam"
             f" > {prefix}.coverage.txt && "
-            # Index any BAMs that lack a .bai file (required by samtools view -L).
-            f"for b in {bam_pass_dir}/*.bam; do"
-            f"  [ -f \"${{b}}.bai\" ] || {ST} index \"$b\"; "
-            f"done && "
+            # samtools view -L requires BAI indexes.  Index all BAMs in
+            # parallel using find+xargs (no shell variable expansion needed,
+            # so shlex.quote wrapping has no effect on correctness).
+            # Semicolon (not &&) so the view step runs even if some BAMs
+            # were already indexed and samtools index exits non-zero.
+            f"find {bam_pass_dir} -name '*.bam' -print0"
+            f" | xargs -0 -P{THREADS} -n1 {ST} index 2>/dev/null ; "
             # Mean read length for on-target reads: filter to BED regions,
             # then measure SEQ column (field 10) length per record.
+            # Stderr written to .view_err.txt for debugging if value is 0.
             f"{ST} view -L {PROM_BED} -F 4 {bam_pass_dir}/*.bam"
+            f" 2>{prefix}.view_err.txt"
             f" | awk '{{sum+=length($10); n++}} END {{if(n>0) print sum/n; else print 0}}'"
             f" > {prefix}.ontarget_readlen.txt"
         )
