@@ -157,6 +157,10 @@ def run_coverage(bam_pass_dir, force=False, bed_ncols=3):
             f" > {prefix}.bedcov.txt && "
             f"{ST} coverage {bam_pass_dir}/*.bam"
             f" > {prefix}.coverage.txt && "
+            # Index any BAMs that lack a .bai file (required by samtools view -L).
+            f"for b in {bam_pass_dir}/*.bam; do"
+            f"  [ -f \"${{b}}.bai\" ] || {ST} index \"$b\"; "
+            f"done && "
             # Mean read length for on-target reads: filter to BED regions,
             # then measure SEQ column (field 10) length per record.
             f"{ST} view -L {PROM_BED} -F 4 {bam_pass_dir}/*.bam"
@@ -317,7 +321,8 @@ def _print_summary(run_id, local_out, bed_ncols=3):
             try:
                 with open(readlen_file) as f:
                     val = float(f.read().strip())
-                print(f"  Mean on-target read len:  {val:.0f} bp")
+                if val > 0:
+                    print(f"  Mean on-target read len:  {val:.0f} bp")
             except (ValueError, OSError):
                 pass
 

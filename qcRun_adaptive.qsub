@@ -1,0 +1,92 @@
+#!/bin/bash
+
+#$ -S /bin/bash
+#$ -P simpsonlab
+#$ -N qcAdaptive
+#$ -l h_vmem=256G
+#$ -l h_rt=24:00:00
+#$ -pe smp 1
+#$ -o /.mounts/labs/simpsonlab/users/pzuzarte/QCrun/logs/$JOB_NAME.$JOB_ID.out
+#$ -e /.mounts/labs/simpsonlab/users/pzuzarte/QCrun/logs/$JOB_NAME.$JOB_ID.err
+#$ -cwd
+#$ -V
+
+set -eo pipefail
+
+COVERAGE_SCRIPT=/.mounts/labs/simpsonlab/users/pzuzarte/QCrun/on_target_coverage.py
+QC_SCRIPT=/.mounts/labs/simpsonlab/users/pzuzarte/QCrun/qcScript/ont_qc.py
+COVERAGE_BASE=/.mounts/labs/simpsonlab/users/pzuzarte/coverage
+SSH_KEY=~/.ssh/id_ont_prom
+PROM_HOST=prom@10.13.3.129
+
+# Initialise conda (SGE jobs do not source ~/.bashrc)
+CONDA_BASE=$(conda info --base 2>/dev/null)
+if [ -z "${CONDA_BASE}" ]; then
+    for _p in "${HOME}/miniconda3" "${HOME}/anaconda3" "/opt/miniconda3" "/opt/anaconda3"; do
+        [ -f "${_p}/etc/profile.d/conda.sh" ] && CONDA_BASE="${_p}" && break
+    done
+fi
+source "${CONDA_BASE}/etc/profile.d/conda.sh"
+conda activate pcz311
+
+set -u
+
+# ── Validate required variables ───────────────────────────────────────────────
+for var in IN_DIR OUT_DIR SAMPLE_NAME PROM_RUN_DIR BED_FILE; do
+    if [ -z "${!var:-}" ]; then
+        echo "ERROR: Required variable '$var' is not set."
+        exit 1
+    fi
+done
+
+mkdir -p "${OUT_DIR}/${SAMPLE_NAME}"
+
+# ── Step 1: On-target coverage ────────────────────────────────────────────────
+echo "[qcRun_adaptive] Computing on-target coverage for ${SAMPLE_NAME}..."
+python "${COVERAGE_SCRIPT}" "${PROM_RUN_DIR}"
+
+# Determine the coverage output directory.
+# on_target_coverage.py uses the parent of bam_pass/ as the run_id, so we
+# ask the PromethION where bam_pass/ lives and derive the run_id from that.
+RUN_ID=$(ssh -i "${SSH_KEY}" -o BatchMode=yes -o ConnectTimeout=30 "${PROM_HOST}" \
+    "bash -lc 'find ${PROM_RUN_DIR} -maxdepth 6 -type d -name bam_pass 2>/dev/null \
+     | head -1 | xargs dirname | xargs basename'")
+
+COV_DIR="${COVERAGE_BASE}/${RUN_ID}"
+echo "[qcRun_adaptive] Coverage output: ${COV_DIR}"
+
+# ── Step 2: QC report ─────────────────────────────────────────────────────────
+echo "[qcRun_adaptive] Generating QC report for ${SAMPLE_NAME}..."
+
+# Build --coverageDir flag only if coverage files are present
+COV_FLAG=""
+if [ -n "${RUN_ID}" ] && compgen -G "${COV_DIR}/*.bedcov.txt" > /dev/null 2>&1; then
+    COV_FLAG="--coverageDir ${COV_DIR}"
+else
+    echo "[qcRun_adaptive] WARNING: no coverage files found in ${COV_DIR} -- report will not include coverage stats"
+fi
+
+python "${QC_SCRIPT}" \
+    --file "${IN_DIR}"/sequencing_summary*.txt \
+    --runName "${SAMPLE_NAME}" \
+    --outdir "${OUT_DIR}/${SAMPLE_NAME}" \
+    --adaptiveBed "${BED_FILE}" \
+    ${COV_FLAG} \
+    --maxLength 100000 \
+    --logLength \
+    --minLength 50 \
+    --prop 100000 \
+    --video
+
+
+# =============================================================================
+# Variables passed by qcRun_adaptive.sh
+# =============================================================================
+#
+#   SAMPLE_NAME    -- label for output files and HTML report
+#   IN_DIR         -- directory containing sequencing_summary*.txt (NFS path)
+#   PROM_RUN_DIR   -- top-level run directory on the PromethION (/data/...)
+#   OUT_DIR        -- parent output directory (report goes in OUT_DIR/SAMPLE_NAME/)
+#   BED_FILE       -- target BED file for adaptive sampling efficiency metrics
+#
+# =============================================================================

@@ -110,7 +110,8 @@ def load_coverage_stats(coverage_dir, bed_path=None):
         try:
             with open(readlen_path) as fh:
                 val = float(fh.read().strip())
-            result['on_target_read_len'] = round(val, 0)
+            if val > 0:
+                result['on_target_read_len'] = round(val, 0)
         except (ValueError, OSError):
             pass
 
