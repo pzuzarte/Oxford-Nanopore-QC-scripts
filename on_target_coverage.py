@@ -310,17 +310,22 @@ def main():
                         help="Re-run even if output already exists")
     args = parser.parse_args()
 
-    bam_dirs = [d.rstrip("/") + "/bam_pass" for d in args.run_dirs]
-
-    print(f"[coverage] Processing {len(bam_dirs)} run(s):", flush=True)
-    for d in bam_dirs:
-        print(f"  {d}", flush=True)
-
     sync_bed()
     os.makedirs(OUT_DIR, exist_ok=True)
 
-    for bam_dir in bam_dirs:
-        run_coverage(bam_dir, force=args.force)
+    print(f"[coverage] Processing {len(args.run_dirs)} run(s):", flush=True)
+    for run_dir in args.run_dirs:
+        run_dir = run_dir.rstrip("/")
+        stdout, _, _ = _ssh(
+            f"find {run_dir} -maxdepth 6 -type d -name 'bam_pass' 2>/dev/null | head -1"
+        )
+        bam_pass = stdout.strip()
+        if not bam_pass:
+            print(f"[coverage] {os.path.basename(run_dir)} -- no bam_pass found under {run_dir}",
+                  flush=True)
+            continue
+        print(f"  {bam_pass}", flush=True)
+        run_coverage(bam_pass, force=args.force)
 
     print(f"\n[coverage] Done. Results in {OUT_DIR}", flush=True)
 
