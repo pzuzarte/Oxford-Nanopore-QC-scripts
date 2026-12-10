@@ -340,6 +340,13 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     if work.empty:
         return None
 
+    # Cap per-trace to keep the HTML file a manageable size.
+    _MAX_PER_TRACE = 200_000
+    work = (
+        work.groupby('end_reason', group_keys=False)
+        .apply(lambda g: g.sample(min(len(g), _MAX_PER_TRACE), random_state=42))
+    )
+
     lengths = work['sequence_length_template']
     if max_length is None:
         max_length = int(lengths.quantile(0.99))
