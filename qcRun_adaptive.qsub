@@ -16,8 +16,6 @@ set -eo pipefail
 COVERAGE_SCRIPT=/.mounts/labs/simpsonlab/users/pzuzarte/QCrun/on_target_coverage.py
 QC_SCRIPT=/.mounts/labs/simpsonlab/users/pzuzarte/QCrun/qcScript/ont_qc.py
 COVERAGE_BASE=/.mounts/labs/simpsonlab/users/pzuzarte/coverage
-SSH_KEY=~/.ssh/id_ont_prom
-PROM_HOST=prom@10.13.3.129
 
 # Initialise conda (SGE jobs do not source ~/.bashrc)
 CONDA_BASE=$(conda info --base 2>/dev/null)
@@ -32,7 +30,7 @@ conda activate pcz311
 set -u
 
 # ── Validate required variables ───────────────────────────────────────────────
-for var in IN_DIR OUT_DIR SAMPLE_NAME PROM_RUN_DIR BED_FILE; do
+for var in IN_DIR OUT_DIR SAMPLE_NAME BED_FILE; do
     if [ -z "${!var:-}" ]; then
         echo "ERROR: Required variable '$var' is not set."
         exit 1
@@ -41,17 +39,17 @@ done
 
 mkdir -p "${OUT_DIR}/${SAMPLE_NAME}"
 
-# ── Step 1: On-target coverage ────────────────────────────────────────────────
+# ── Step 1: On-target coverage (local NFS BAMs) ───────────────────────────────
+# IN_DIR is the flowcell directory; bam_pass/ sits directly inside it.
+# on_target_coverage.py derives run_id from the parent of bam_pass/, which
+# is IN_DIR itself (the flowcell ID), matching the coverage output directory.
+BAM_DIR="${IN_DIR}/bam_pass"
 echo "[qcRun_adaptive] Computing on-target coverage for ${SAMPLE_NAME}..."
-python "${COVERAGE_SCRIPT}" "${PROM_RUN_DIR}"
+echo "[qcRun_adaptive] BAM dir: ${BAM_DIR}"
+python "${COVERAGE_SCRIPT}" --localBamDir "${BAM_DIR}"
 
-# Determine the coverage output directory.
-# on_target_coverage.py uses the parent of bam_pass/ as the run_id, so we
-# ask the PromethION where bam_pass/ lives and derive the run_id from that.
-RUN_ID=$(ssh -i "${SSH_KEY}" -o BatchMode=yes -o ConnectTimeout=30 "${PROM_HOST}" \
-    "bash -lc 'find ${PROM_RUN_DIR} -maxdepth 6 -type d -name bam_pass 2>/dev/null \
-     | head -1 | xargs dirname | xargs basename'")
-
+# Coverage output directory is named after the flowcell ID (parent of bam_pass/).
+RUN_ID=$(basename "${IN_DIR}")
 COV_DIR="${COVERAGE_BASE}/${RUN_ID}"
 echo "[qcRun_adaptive] Coverage output: ${COV_DIR}"
 
@@ -60,7 +58,7 @@ echo "[qcRun_adaptive] Generating QC report for ${SAMPLE_NAME}..."
 
 # Build --coverageDir flag only if coverage files are present
 COV_FLAG=""
-if [ -n "${RUN_ID}" ] && compgen -G "${COV_DIR}/*.bedcov.txt" > /dev/null 2>&1; then
+if compgen -G "${COV_DIR}/*.bedcov.txt" > /dev/null 2>&1; then
     COV_FLAG="--coverageDir ${COV_DIR}"
 else
     echo "[qcRun_adaptive] WARNING: no coverage files found in ${COV_DIR} -- report will not include coverage stats"
@@ -84,8 +82,8 @@ python "${QC_SCRIPT}" \
 # =============================================================================
 #
 #   SAMPLE_NAME    -- label for output files and HTML report
-#   IN_DIR         -- directory containing sequencing_summary*.txt (NFS path)
-#   PROM_RUN_DIR   -- top-level run directory on the PromethION (/data/...)
+#   IN_DIR         -- flowcell directory on NFS containing sequencing_summary*.txt
+#                     and bam_pass/ (/.mounts/labs/ont/PC24B242/<run>/<run>/<flowcell>)
 #   OUT_DIR        -- parent output directory (report goes in OUT_DIR/SAMPLE_NAME/)
 #   BED_FILE       -- target BED file for adaptive sampling efficiency metrics
 #

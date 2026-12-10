@@ -2,20 +2,19 @@
 """
 on_target_coverage.py
 
-Compute on-target coverage for adaptive sampling runs on the PromethION.
-Run from the cluster.  Requires SSH key access to the PromethION.
+Compute on-target coverage for adaptive sampling runs.
 
-For each run directory supplied:
-  1. Merges all bam_pass/*.bam files
-  2. Runs mosdepth (preferred) or samtools bedcov (fallback)
-  3. Rsyncs results back to OUT_DIR on the cluster
+Two modes:
 
-Usage:
+  Local mode (BAMs already on cluster NFS -- preferred for completed runs):
+    python on_target_coverage.py --localBamDir /path/to/bam_pass [--force]
+
+  SSH mode (BAMs on PromethION -- for active runs):
     python on_target_coverage.py /data/run1 /data/run2 ... [--force]
-
     Each positional argument is the run directory on the PromethION
     (the parent of bam_pass/).
-    --force   re-run even if output already exists for a run
+
+  --force   re-run even if output already exists for a run
 """
 
 import argparse
@@ -25,13 +24,14 @@ import shlex
 import subprocess
 import sys
 
-PROM_HOST  = "prom@10.13.3.129"
-SSH_KEY    = os.path.expanduser("~/.ssh/id_ont_prom")
-BED_SRC    = "/.mounts/labs/simpsonlab/users/pzuzarte/adaptiveBED"
-PROM_BED   = "/tmp/ont_adaptive_target.bed"
-OUT_DIR    = "/.mounts/labs/simpsonlab/users/pzuzarte/coverage"
-THREADS    = 8
-SAMTOOLS   = "/home/linuxbrew/.linuxbrew/Cellar/samtools/1.21/bin/samtools"
+PROM_HOST       = "prom@10.13.3.129"
+SSH_KEY         = os.path.expanduser("~/.ssh/id_ont_prom")
+BED_SRC         = "/.mounts/labs/simpsonlab/users/pzuzarte/adaptiveBED"
+PROM_BED        = "/tmp/ont_adaptive_target.bed"
+OUT_DIR         = "/.mounts/labs/simpsonlab/users/pzuzarte/coverage"
+THREADS         = 8
+SAMTOOLS        = "/home/linuxbrew/.linuxbrew/Cellar/samtools/1.21/bin/samtools"
+LOCAL_SAMTOOLS  = "samtools"   # used in local mode; must be on PATH (conda env)
 
 
 # ---------------------------------------------------------------------------
@@ -64,6 +64,79 @@ def _rsync_from_prom(remote_glob, local_dir):
         capture_output=True, text=True,
     )
     return r.returncode, r.stderr
+
+
+# ---------------------------------------------------------------------------
+# Local runner (cluster NFS mode)
+
+def _local(cmd, timeout=7200):
+    r = subprocess.run(
+        ["bash", "-c", cmd],
+        capture_output=True, text=True, timeout=timeout,
+    )
+    return r.stdout.strip(), r.stderr.strip(), r.returncode
+
+
+def run_coverage_local(bam_pass_dir, force=False, bed_ncols=3):
+    """Run samtools directly on a local NFS bam_pass directory."""
+    bam_pass_dir = bam_pass_dir.rstrip("/")
+    run_id    = os.path.basename(os.path.dirname(bam_pass_dir))
+    local_out = os.path.join(OUT_DIR, run_id)
+    prefix    = os.path.join(local_out, f"cov_{run_id}")
+
+    if not force and os.path.isdir(local_out) and os.listdir(local_out):
+        print(f"[coverage] {run_id} -- output exists, skipping (--force to rerun)",
+              flush=True)
+        _print_summary(run_id, local_out, bed_ncols=bed_ncols)
+        return
+
+    bams = sorted(glob.glob(os.path.join(bam_pass_dir, "*.bam")))
+    if not bams:
+        print(f"[coverage] {run_id} -- no BAMs in {bam_pass_dir}", flush=True)
+        return
+
+    print(f"[coverage] {run_id} -- {len(bams)} BAMs found (local NFS)", flush=True)
+    os.makedirs(local_out, exist_ok=True)
+
+    beds = sorted(glob.glob(os.path.join(BED_SRC, "*.bed")))
+    if not beds:
+        print(f"[coverage] ERROR: no BED file in {BED_SRC}", flush=True)
+        return
+    bed = beds[0]
+    print(f"[coverage] BED: {os.path.basename(bed)}", flush=True)
+
+    ST = LOCAL_SAMTOOLS
+    print(f"[coverage] {run_id} -- running samtools bedcov (this may take a while)...",
+          flush=True)
+    cmd = (
+        f"{ST} bedcov {bed} {bam_pass_dir}/*.bam"
+        f" > {prefix}.bedcov.txt && "
+        f"{ST} coverage {bam_pass_dir}/*.bam"
+        f" > {prefix}.coverage.txt && "
+        f"find {bam_pass_dir} -name '*.bam' -print0"
+        f" | xargs -0 -P{THREADS} -n1 {ST} index 2>/dev/null ; "
+        f"( find {bam_pass_dir} -name '*.bam' -print0"
+        f" | xargs -0 -I{{}} {ST} view -L {bed} -F 4 {{}} 2>/dev/null )"
+        f" | awk '{{print length($10)}}'"
+        f" | sort -n"
+        f" | awk 'BEGIN{{n=0;sum=0}}"
+        f" {{a[n++]=$1;sum+=$1}}"
+        f" END{{if(n==0){{print \"0 0 0 0\";exit}};"
+        f"mean=sum/n;"
+        f"if(n%2==1)median=a[int(n/2)];else median=(a[n/2-1]+a[n/2])/2;"
+        f"target=sum*0.5;cumsum=0;n50=0;"
+        f"for(i=n-1;i>=0;i--){{cumsum+=a[i];if(cumsum>=target){{n50=a[i];break}}}};"
+        f"printf \"%.1f %d %d %d\\n\",mean,median,n50,n}}'"
+        f" > {prefix}.ontarget_readlen.txt"
+    )
+
+    stdout, stderr, rc = _local(cmd)
+    if rc != 0:
+        err_msg = (stderr or stdout)[:1000]
+        print(f"[coverage] {run_id} -- ERROR: {err_msg}", flush=True)
+        return
+
+    _print_summary(run_id, local_out, bed_ncols=bed_ncols)
 
 
 # ---------------------------------------------------------------------------
@@ -367,31 +440,40 @@ def main():
             "  python on_target_coverage.py /data/run1 /data/run2"
         ),
     )
-    parser.add_argument("run_dirs", nargs="+", metavar="RUN_DIR",
-                        help="Run directory on the PromethION (parent of bam_pass/)")
+    parser.add_argument("run_dirs", nargs="*", metavar="RUN_DIR",
+                        help="Run directory on the PromethION (parent of bam_pass/). "
+                             "SSH mode only; omit when using --localBamDir.")
+    parser.add_argument("--localBamDir", metavar="BAM_DIR",
+                        help="Local NFS path to bam_pass/. "
+                             "Skips SSH; preferred for completed runs on cluster.")
     parser.add_argument("--force", action="store_true",
                         help="Re-run even if output already exists")
     args = parser.parse_args()
 
-    sync_bed()
-    os.makedirs(OUT_DIR, exist_ok=True)
+    if not args.localBamDir and not args.run_dirs:
+        parser.error("Provide either --localBamDir or one or more RUN_DIR arguments.")
 
+    os.makedirs(OUT_DIR, exist_ok=True)
     bed_ncols = _bed_ncols()
     print(f"[coverage] BED file has {bed_ncols} columns", flush=True)
 
-    print(f"[coverage] Processing {len(args.run_dirs)} run(s):", flush=True)
-    for run_dir in args.run_dirs:
-        run_dir = run_dir.rstrip("/")
-        stdout, _, _ = _ssh(
-            f"find {run_dir} -maxdepth 6 -type d -name 'bam_pass' 2>/dev/null | head -1"
-        )
-        bam_pass = stdout.strip()
-        if not bam_pass:
-            print(f"[coverage] {os.path.basename(run_dir)} -- no bam_pass found under {run_dir}",
-                  flush=True)
-            continue
-        print(f"  {bam_pass}", flush=True)
-        run_coverage(bam_pass, force=args.force, bed_ncols=bed_ncols)
+    if args.localBamDir:
+        run_coverage_local(args.localBamDir, force=args.force, bed_ncols=bed_ncols)
+    else:
+        sync_bed()
+        print(f"[coverage] Processing {len(args.run_dirs)} run(s):", flush=True)
+        for run_dir in args.run_dirs:
+            run_dir = run_dir.rstrip("/")
+            stdout, _, _ = _ssh(
+                f"find {run_dir} -maxdepth 6 -type d -name 'bam_pass' 2>/dev/null | head -1"
+            )
+            bam_pass = stdout.strip()
+            if not bam_pass:
+                print(f"[coverage] {os.path.basename(run_dir)} -- no bam_pass found under {run_dir}",
+                      flush=True)
+                continue
+            print(f"  {bam_pass}", flush=True)
+            run_coverage(bam_pass, force=args.force, bed_ncols=bed_ncols)
 
     print(f"\n[coverage] Done. Results in {OUT_DIR}", flush=True)
 
