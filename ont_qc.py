@@ -332,6 +332,7 @@ def main():
         'barcodes':     [],
         'duty_time':    [],
     }
+    plotly_sections = {}
 
     print('[ont_qc] Generating core plots...')
 
@@ -466,6 +467,12 @@ def main():
             plot_registry['adaptive'].append(
                 (path, 'Adaptive Sampling: Rejected vs Completed Read Lengths')
             )
+
+        plotly_html = adaptive_plots.plot_end_reason_histogram_plotly(
+            df, max_length=max_length, min_length=min_length,
+        )
+        if plotly_html:
+            plotly_sections['adaptive'] = plotly_html
     else:
         print('[ont_qc] No adaptive sampling activity detected in end_reason column.')
 
@@ -510,7 +517,6 @@ def main():
         plot_registry['barcodes'].append((path, 'Cumulative Read Accumulation per Barcode'))
 
     # --- Pore activity plot -------------------------------------------------
-    plotly_sections = {}
     if pore_file:
         print('[ont_qc] Generating pore activity plot...')
         path = duty_plots.plot_duty_time(pore_file, p(outdir, run_name, 'duty_time.png'))

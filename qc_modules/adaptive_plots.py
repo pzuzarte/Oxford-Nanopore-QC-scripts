@@ -17,6 +17,12 @@ import matplotlib.pyplot as plt
 import matplotlib.ticker as mticker
 import seaborn as sns
 
+try:
+    import plotly.graph_objects as go
+    _PLOTLY_AVAILABLE = True
+except ImportError:
+    _PLOTLY_AVAILABLE = False
+
 sns.set_theme(style="darkgrid")
 
 _FIGSIZE = (10, 8)
@@ -286,3 +292,104 @@ def plot_rejected_vs_kept_lengths(df, label, outpath, max_length=None, min_lengt
     ax.xaxis.set_major_formatter(mticker.FuncFormatter(lambda x, _: f'{int(x):,}'))
 
     return _save(fig, outpath)
+
+
+# ---------------------------------------------------------------------------
+# Interactive Plotly histogram
+# ---------------------------------------------------------------------------
+
+_END_REASON_COLORS = {
+    'signal_positive':                 '#2196F3',  # blue   -- completed
+    'data_service_unblock_mux_change': '#FF9800',  # orange -- adaptively rejected
+    'unblock_mux_change':              '#9C27B0',  # purple -- mux unblock
+    'mux_change':                      '#9E9E9E',  # grey   -- mux scan
+    'signal_negative':                 '#F44336',  # red    -- signal negative
+    'api_unblock':                     '#00BCD4',  # teal   -- API unblock
+    'analysis_config_change':          '#795548',  # brown  -- config change
+}
+
+_END_REASON_LABELS = {
+    'signal_positive':                 'Completed',
+    'data_service_unblock_mux_change': 'Adaptively Rejected',
+    'unblock_mux_change':              'Unblock (mux)',
+    'mux_change':                      'Mux Change',
+    'signal_negative':                 'Signal Negative',
+    'api_unblock':                     'API Unblock',
+    'analysis_config_change':          'Config Change',
+}
+
+
+def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
+    """
+    Interactive Plotly histogram of read lengths coloured by end_reason.
+
+    Includes a range slider below the x-axis so the user can interactively
+    select the min/max read length displayed.  One trace per end_reason;
+    traces can be toggled on/off via the legend.
+
+    Returns an HTML string for direct insertion into the QC report, or None
+    if plotly is not installed or required columns are absent.
+    """
+    if not _PLOTLY_AVAILABLE:
+        print('[ont_qc] plotly not installed -- skipping end-reason histogram.')
+        return None
+    if 'end_reason' not in df.columns or 'sequence_length_template' not in df.columns:
+        return None
+
+    work = df[['sequence_length_template', 'end_reason']].dropna()
+    if work.empty:
+        return None
+
+    lengths = work['sequence_length_template']
+    if max_length is None:
+        max_length = int(lengths.quantile(0.99))
+    if min_length is None:
+        min_length = 0
+
+    # ~300 bins across the full data range; at least 50
+    bin_size = max(1, (max_length - min_length) // 300)
+
+    # Order: completed first so it renders behind the rejection trace
+    all_reasons = work['end_reason'].unique().tolist()
+    ordered = (
+        [r for r in ['signal_positive', 'data_service_unblock_mux_change',
+                     'unblock_mux_change', 'mux_change'] if r in all_reasons]
+        + [r for r in sorted(all_reasons)
+           if r not in ('signal_positive', 'data_service_unblock_mux_change',
+                        'unblock_mux_change', 'mux_change')]
+    )
+
+    fig = go.Figure()
+    for reason in ordered:
+        subset = work[work['end_reason'] == reason]['sequence_length_template']
+        label  = _END_REASON_LABELS.get(reason, reason)
+        color  = _END_REASON_COLORS.get(reason, None)
+        fig.add_trace(go.Histogram(
+            x=subset,
+            name=f'{label} (n={len(subset):,})',
+            opacity=0.65,
+            marker_color=color,
+            xbins=dict(start=min_length, end=max_length + bin_size, size=bin_size),
+            hovertemplate='Length: %{x:,.0f} bp<br>Count: %{y:,}<extra></extra>',
+        ))
+
+    fig.update_layout(
+        barmode='overlay',
+        title=dict(text='Read Length Distribution by End Reason', font=dict(size=18)),
+        xaxis=dict(
+            title='Read Length (bp)',
+            range=[min_length, max_length],
+            tickformat=',',
+            rangeslider=dict(visible=True, thickness=0.07),
+        ),
+        yaxis=dict(title='Read Count', tickformat=','),
+        legend=dict(title='End Reason', x=1.01, y=1, bgcolor='rgba(0,0,0,0)'),
+        height=550,
+        margin=dict(l=70, r=200, t=60, b=80),
+        plot_bgcolor='white',
+        paper_bgcolor='white',
+    )
+    fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
+    fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
+
+    return fig.to_html(full_html=False, include_plotlyjs=True)

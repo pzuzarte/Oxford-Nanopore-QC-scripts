@@ -174,12 +174,12 @@ def run_coverage(bam_pass_dir, force=False, bed_ncols=3):
             f" | sort -n"
             f" | awk 'BEGIN{{n=0;sum=0}}"
             f" {{a[n++]=$1;sum+=$1}}"
-            f" END{{if(n==0){{print \"0 0 0\";exit}};"
+            f" END{{if(n==0){{print \"0 0 0 0\";exit}};"
             f"mean=sum/n;"
             f"if(n%2==1)median=a[int(n/2)];else median=(a[n/2-1]+a[n/2])/2;"
             f"target=sum*0.5;cumsum=0;n50=0;"
             f"for(i=n-1;i>=0;i--){{cumsum+=a[i];if(cumsum>=target){{n50=a[i];break}}}};"
-            f"printf \"%.1f %d %d\\n\",mean,median,n50}}'"
+            f"printf \"%.1f %d %d %d\\n\",mean,median,n50,n}}'"
             f" > {prefix}.ontarget_readlen.txt"
         )
 
@@ -275,8 +275,9 @@ def _parse_bedcov_coverage(bedcov_path, coverage_path, bed_ncols=3):
     # Genome-wide from samtools coverage
     # columns: rname startpos endpos numreads covbases coverage meandepth ...
     if os.path.exists(coverage_path):
-        genome_bases = 0.0
-        genome_len   = 0
+        genome_bases  = 0.0
+        genome_len    = 0
+        total_mapped  = 0
         with open(coverage_path) as f:
             for line in f:
                 if line.startswith('#'):
@@ -287,9 +288,12 @@ def _parse_bedcov_coverage(bedcov_path, coverage_path, bed_ncols=3):
                     mean_depth = float(parts[6])
                     genome_bases += mean_depth * chrom_len
                     genome_len   += chrom_len
+                if len(parts) >= 4:
+                    total_mapped += int(parts[3])
         if genome_len > 0:
-            result['genome_len']  = genome_len
-            result['genome_mean'] = genome_bases / genome_len
+            result['genome_len']      = genome_len
+            result['genome_mean']     = genome_bases / genome_len
+            result['total_mapped']    = total_mapped
             off_len   = genome_len - total_len
             off_bases = genome_bases - total_cov_sum
             result['off_target_mean'] = off_bases / off_len if off_len > 0 else 0.0
@@ -335,11 +339,17 @@ def _print_summary(run_id, local_out, bed_ncols=3):
         if os.path.exists(readlen_file):
             try:
                 parts = open(readlen_file).read().strip().split()
-                mean_rl, median_rl, n50_rl = float(parts[0]), int(parts[1]), int(parts[2])
+                mean_rl   = float(parts[0])
+                median_rl = int(parts[1])
+                n50_rl    = int(parts[2])
+                n_on_tgt  = int(parts[3]) if len(parts) >= 4 else 0
                 if mean_rl > 0:
                     print(f"  Mean on-target read len:  {mean_rl:.0f} bp")
                     print(f"  Median on-target read len:{median_rl:,} bp")
                     print(f"  On-target read N50:       {n50_rl:,} bp")
+                    if n_on_tgt > 0 and stats.get('total_mapped', 0) > 0:
+                        pct = n_on_tgt / stats['total_mapped'] * 100
+                        print(f"  On-target reads:          {n_on_tgt:,} / {stats['total_mapped']:,} ({pct:.1f}%)")
             except (ValueError, OSError, IndexError):
                 pass
 

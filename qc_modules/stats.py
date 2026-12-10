@@ -193,6 +193,13 @@ def write_summary_txt(stats, outpath, adaptive_stats=None):
                         f"Genome-wide mean depth:           {adaptive_stats['genome_mean']:.2f}x",
                         file=f,
                     )
+                if adaptive_stats.get('pct_on_target') is not None:
+                    n   = adaptive_stats.get('n_on_target_reads', 0)
+                    tot = adaptive_stats.get('total_mapped', 0)
+                    print(
+                        f"On-target reads:                  {adaptive_stats['pct_on_target']:.1f}% ({n:,} / {tot:,})",
+                        file=f,
+                    )
                 if adaptive_stats.get('on_target_read_len') is not None:
                     print(
                         f"Mean on-target read length:       {int(adaptive_stats['on_target_read_len']):,} bp",

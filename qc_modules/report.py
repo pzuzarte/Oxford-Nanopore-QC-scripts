@@ -458,6 +458,14 @@ def _adaptive_stats_table(adaptive_stats):
             ))
         if adaptive_stats.get('genome_mean') is not None:
             rows.append(('Genome-wide mean depth', f"{adaptive_stats['genome_mean']:.2f}x"))
+        if adaptive_stats.get('pct_on_target') is not None:
+            n = adaptive_stats.get('n_on_target_reads', 0)
+            tot = adaptive_stats.get('total_mapped', 0)
+            rows.append((
+                'On-target reads',
+                f"{adaptive_stats['pct_on_target']:.1f}% "
+                f'<span style="font-size:0.85em;color:#888">({n:,} / {tot:,})</span>',
+            ))
         if adaptive_stats.get('on_target_read_len') is not None:
             rows.append(('Mean on-target read length',   f"{int(adaptive_stats['on_target_read_len']):,} bp"))
         if adaptive_stats.get('on_target_read_len_median') is not None:
@@ -553,8 +561,11 @@ def build_report(stats, plot_registry, outpath, run_name, video_path=None,
 
     for key, title in section_order:
         if key == 'adaptive':
-            # Adaptive section: stats table on top, then plots
+            # Adaptive section: stats table, then interactive Plotly chart, then static plots
             tbl = _adaptive_stats_table(adaptive_stats)
+            plotly_html = ''
+            if 'adaptive' in plotly_sections and plotly_sections['adaptive']:
+                plotly_html = f'<div class="plotly-card" style="margin-top:20px;">{plotly_sections["adaptive"]}</div>'
             plots_html = ''
             if key in plot_registry and plot_registry[key]:
                 plots_html = (
@@ -562,9 +573,9 @@ def build_report(stats, plot_registry, outpath, run_name, video_path=None,
                     f'{_plot_cards(plot_registry[key], info_tooltips=_INFO_TOOLTIPS)}'
                     f'</div>'
                 )
-            if tbl or plots_html:
+            if tbl or plotly_html or plots_html:
                 sections_html.append(
-                    _SECTION_TEMPLATE.format(title=title, content=tbl + plots_html)
+                    _SECTION_TEMPLATE.format(title=title, content=tbl + plotly_html + plots_html)
                 )
             continue
 

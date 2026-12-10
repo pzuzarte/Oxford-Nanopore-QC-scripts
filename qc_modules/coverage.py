@@ -84,6 +84,7 @@ def load_coverage_stats(coverage_dir, bed_path=None):
     if os.path.exists(coverage_path):
         genome_bases = 0.0
         genome_len   = 0
+        total_mapped = 0
         with open(coverage_path) as fh:
             for line in fh:
                 if line.startswith('#'):
@@ -94,6 +95,8 @@ def load_coverage_stats(coverage_dir, bed_path=None):
                     mean_depth = float(parts[6])
                     genome_bases += mean_depth * chrom_len
                     genome_len   += chrom_len
+                if len(parts) >= 4:
+                    total_mapped += int(parts[3])
         if genome_len > 0:
             genome_mean = genome_bases / genome_len
             off_len     = genome_len - total_len
@@ -102,18 +105,25 @@ def load_coverage_stats(coverage_dir, bed_path=None):
             enrichment  = on_target_mean / off_mean if off_mean > 0 else None
             result['genome_mean']     = round(genome_mean, 2)
             result['genome_len']      = genome_len
+            result['total_mapped']    = total_mapped
             result['off_target_mean'] = round(off_mean, 2)
             result['enrichment']      = round(enrichment, 1) if enrichment is not None else None
 
-    # --- On-target read length stats (mean, median, N50) ---------------------
+    # --- On-target read length stats and % on-target reads -------------------
     if os.path.exists(readlen_path):
         try:
             parts = open(readlen_path).read().strip().split()
-            mean_rl, median_rl, n50_rl = float(parts[0]), int(parts[1]), int(parts[2])
+            mean_rl  = float(parts[0])
+            median_rl = int(parts[1])
+            n50_rl    = int(parts[2])
+            n_on_tgt  = int(parts[3]) if len(parts) >= 4 else 0
             if mean_rl > 0:
                 result['on_target_read_len']        = round(mean_rl, 0)
                 result['on_target_read_len_median'] = median_rl
                 result['on_target_read_len_n50']    = n50_rl
+            if n_on_tgt > 0 and result.get('total_mapped', 0) > 0:
+                result['n_on_target_reads'] = n_on_tgt
+                result['pct_on_target']     = round(n_on_tgt / result['total_mapped'] * 100, 1)
         except (ValueError, OSError, IndexError):
             pass
 
