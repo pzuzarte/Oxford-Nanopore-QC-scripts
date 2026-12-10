@@ -468,11 +468,28 @@ def main():
                 (path, 'Adaptive Sampling: Rejected vs Completed Read Lengths')
             )
 
-        plotly_html = adaptive_plots.plot_end_reason_histogram_plotly(
+        adaptive_plotly_parts = []
+
+        h = adaptive_plots.plot_end_reason_histogram_plotly(
             df, max_length=max_length, min_length=min_length,
         )
-        if plotly_html:
-            plotly_sections['adaptive'] = plotly_html
+        if h:
+            adaptive_plotly_parts.append(h)
+
+        h = adaptive_plots.plot_decision_latency_over_time_plotly(df, adaptive_label)
+        if h:
+            adaptive_plotly_parts.append(h)
+
+        h = adaptive_plots.plot_sequencing_efficiency_over_time_plotly(df, adaptive_label)
+        if h:
+            adaptive_plotly_parts.append(h)
+
+        h = adaptive_plots.plot_sequencing_speed_over_time_plotly(df)
+        if h:
+            adaptive_plotly_parts.append(h)
+
+        if adaptive_plotly_parts:
+            plotly_sections['adaptive'] = '\n'.join(adaptive_plotly_parts)
     else:
         print('[ont_qc] No adaptive sampling activity detected in end_reason column.')
 

@@ -393,3 +393,225 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
 
     return fig.to_html(full_html=False, include_plotlyjs=True)
+
+
+def plot_decision_latency_over_time_plotly(df, label, bin_min=10):
+    """
+    Median duration (s) of adaptively rejected reads per time bin.
+
+    Rising latency over the course of a run indicates GPU saturation: the
+    basecaller is falling behind, so more data is sequenced before a reject
+    decision is returned.  The shaded band shows the 25th-75th percentile.
+
+    Returns HTML string or None.
+    """
+    if not _PLOTLY_AVAILABLE:
+        return None
+    if label is None or 'end_reason' not in df.columns:
+        return None
+    if 'duration' not in df.columns or 'start_time' not in df.columns:
+        return None
+
+    rej = df[df['end_reason'] == label][['start_time', 'duration']].dropna().copy()
+    if rej.empty:
+        return None
+
+    bin_hr = bin_min / 60.0
+    rej['bin_hr'] = (rej['start_time'] / 3600 // bin_hr) * bin_hr
+
+    stats = (
+        rej.groupby('bin_hr')['duration']
+        .agg(median='median',
+             q25=lambda x: x.quantile(0.25),
+             q75=lambda x: x.quantile(0.75))
+        .reset_index()
+    )
+
+    fig = go.Figure()
+
+    # Shaded IQR band
+    fig.add_trace(go.Scatter(
+        x=pd.concat([stats['bin_hr'], stats['bin_hr'].iloc[::-1]]),
+        y=pd.concat([stats['q75'], stats['q25'].iloc[::-1]]),
+        fill='toself',
+        fillcolor='rgba(255,152,0,0.18)',
+        line=dict(color='rgba(255,255,255,0)'),
+        showlegend=True,
+        name='IQR (25th-75th %ile)',
+        hoverinfo='skip',
+    ))
+
+    # Median line
+    fig.add_trace(go.Scatter(
+        x=stats['bin_hr'],
+        y=stats['median'],
+        mode='lines+markers',
+        line=dict(color='#FF9800', width=2),
+        marker=dict(size=5),
+        name='Median latency',
+        hovertemplate='%{x:.2f} hr<br>Median: %{y:.2f} s<extra></extra>',
+    ))
+
+    # Reference lines at 0.5 s and 1.0 s
+    for ref, dash in ((0.5, 'dash'), (1.0, 'dot')):
+        fig.add_hline(
+            y=ref, line_dash=dash, line_color='#aaaaaa', line_width=1,
+            annotation_text=f'{ref} s', annotation_position='right',
+        )
+
+    fig.update_layout(
+        title=dict(text='GPU Decision Latency over Time', font=dict(size=18)),
+        xaxis=dict(title='Run Time (hr)', tickformat='.1f'),
+        yaxis=dict(title='Rejected Read Duration (s)', rangemode='tozero'),
+        legend=dict(x=1.01, y=1, bgcolor='rgba(0,0,0,0)'),
+        height=420,
+        margin=dict(l=70, r=180, t=60, b=60),
+        plot_bgcolor='white',
+        paper_bgcolor='white',
+    )
+    fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
+    fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
+
+    return fig.to_html(full_html=False, include_plotlyjs=False)
+
+
+def plot_sequencing_efficiency_over_time_plotly(df, label, bin_min=10):
+    """
+    Mb sequenced per time bin broken down by end_reason.
+
+    Shows how much sequencing capacity goes to productive completed reads vs
+    overhead from adaptive rejections vs mux events over the course of the run.
+
+    Returns HTML string or None.
+    """
+    if not _PLOTLY_AVAILABLE:
+        return None
+    if 'end_reason' not in df.columns or 'sequence_length_template' not in df.columns:
+        return None
+    if 'start_time' not in df.columns:
+        return None
+
+    work = df[['start_time', 'sequence_length_template', 'end_reason']].dropna().copy()
+    if work.empty:
+        return None
+
+    bin_hr = bin_min / 60.0
+    work['bin_hr'] = (work['start_time'] / 3600 // bin_hr) * bin_hr
+
+    pivot = (
+        work.groupby(['bin_hr', 'end_reason'])['sequence_length_template']
+        .sum()
+        .div(1e6)  # convert to Mb
+        .reset_index()
+        .pivot(index='bin_hr', columns='end_reason', values='sequence_length_template')
+        .fillna(0)
+        .reset_index()
+    )
+
+    # Order: completed first (bottom of stack), rejected second, rest after
+    pref = ['signal_positive', label, 'mux_change', 'unblock_mux_change']
+    ordered_cols = (
+        [c for c in pref if c in pivot.columns]
+        + [c for c in sorted(pivot.columns) if c not in pref and c != 'bin_hr']
+    )
+
+    fig = go.Figure()
+    for col in ordered_cols:
+        label_str = _END_REASON_LABELS.get(col, col)
+        color     = _END_REASON_COLORS.get(col, None)
+        fig.add_trace(go.Bar(
+            x=pivot['bin_hr'],
+            y=pivot[col],
+            name=label_str,
+            marker_color=color,
+            hovertemplate='%{x:.2f} hr<br>' + label_str + ': %{y:.1f} Mb<extra></extra>',
+        ))
+
+    fig.update_layout(
+        barmode='stack',
+        title=dict(text='Sequencing Output by End Reason over Time', font=dict(size=18)),
+        xaxis=dict(title='Run Time (hr)', tickformat='.1f'),
+        yaxis=dict(title=f'Bases per {bin_min}-min bin (Mb)'),
+        legend=dict(title='End Reason', x=1.01, y=1, bgcolor='rgba(0,0,0,0)'),
+        height=420,
+        margin=dict(l=70, r=200, t=60, b=60),
+        plot_bgcolor='white',
+        paper_bgcolor='white',
+    )
+    fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
+    fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
+
+    return fig.to_html(full_html=False, include_plotlyjs=False)
+
+
+def plot_sequencing_speed_over_time_plotly(df, bin_min=10):
+    """
+    Median sequencing speed (bases/s) of completed reads per time bin.
+
+    A drop in speed over the course of a run can indicate pore quality
+    degradation or temperature drift.
+
+    Returns HTML string or None.
+    """
+    if not _PLOTLY_AVAILABLE:
+        return None
+    required = {'start_time', 'duration', 'sequence_length_template', 'end_reason'}
+    if not required.issubset(df.columns):
+        return None
+
+    comp = df[df['end_reason'] == 'signal_positive'][
+        ['start_time', 'duration', 'sequence_length_template']
+    ].dropna().copy()
+    comp = comp[comp['duration'] > 0]
+    if comp.empty:
+        return None
+
+    comp['speed'] = comp['sequence_length_template'] / comp['duration']
+    bin_hr = bin_min / 60.0
+    comp['bin_hr'] = (comp['start_time'] / 3600 // bin_hr) * bin_hr
+
+    stats = (
+        comp.groupby('bin_hr')['speed']
+        .agg(median='median',
+             q25=lambda x: x.quantile(0.25),
+             q75=lambda x: x.quantile(0.75))
+        .reset_index()
+    )
+
+    fig = go.Figure()
+
+    fig.add_trace(go.Scatter(
+        x=pd.concat([stats['bin_hr'], stats['bin_hr'].iloc[::-1]]),
+        y=pd.concat([stats['q75'], stats['q25'].iloc[::-1]]),
+        fill='toself',
+        fillcolor='rgba(33,150,243,0.15)',
+        line=dict(color='rgba(255,255,255,0)'),
+        showlegend=True,
+        name='IQR (25th-75th %ile)',
+        hoverinfo='skip',
+    ))
+
+    fig.add_trace(go.Scatter(
+        x=stats['bin_hr'],
+        y=stats['median'],
+        mode='lines+markers',
+        line=dict(color='#2196F3', width=2),
+        marker=dict(size=5),
+        name='Median speed',
+        hovertemplate='%{x:.2f} hr<br>Speed: %{y:,.0f} bases/s<extra></extra>',
+    ))
+
+    fig.update_layout(
+        title=dict(text='Sequencing Speed over Time (Completed Reads)', font=dict(size=18)),
+        xaxis=dict(title='Run Time (hr)', tickformat='.1f'),
+        yaxis=dict(title='Bases per Second', tickformat=',', rangemode='tozero'),
+        legend=dict(x=1.01, y=1, bgcolor='rgba(0,0,0,0)'),
+        height=420,
+        margin=dict(l=70, r=180, t=60, b=60),
+        plot_bgcolor='white',
+        paper_bgcolor='white',
+    )
+    fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
+    fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
+
+    return fig.to_html(full_html=False, include_plotlyjs=False)
