@@ -31,6 +31,9 @@ SAMPLES=(
 
     "261208_BTC0028_AdSampling|/.mounts/labs/ont/PC24B242/261208_BTC0028_LSK114_AdSampling_run1/261208_BTC0028_LSK114_AdSampling_run1/20261208_1425_3C_PBQ47497_ffb6c72d|/data/261208_BTC0028_LSK114_AdSampling_run1|${DEFAULT_OUT}"
     "261208_BTC0037_AdSampling|/.mounts/labs/ont/PC24B242/261208_BTC0037_LSK114_AdSampling_run1/261208_BTC0037_LSK114_AdSampling_run1/20261208_1426_3E_PBQ54182_d98b6d32|/data/261208_BTC0037_LSK114_AdSampling_run1|${DEFAULT_OUT}"
+    # TODO: fill in flowcell_id for LFB run (check: ls /.mounts/labs/ont/PC24B242/261210_BTC0037_LSK114_LFBAdSampling_run1/261210_BTC0037_LSK114_LFBAdSampling_run1/)
+    # "261210_BTC0037_LFBAdSampling|/.mounts/labs/ont/PC24B242/261210_BTC0037_LSK114_LFBAdSampling_run1/261210_BTC0037_LSK114_LFBAdSampling_run1/<FLOWCELL_ID>|/data/261210_BTC0037_LSK114_LFBAdSampling_run1|${DEFAULT_OUT}"
+
     # TODO: fill in flowcell_id for BTC0049
     # "261208_BTC0049_AdSampling|/.mounts/labs/ont/PC24B242/261208_BTC0049_LSK114_AdSampling_run1/261208_BTC0049_LSK114_AdSampling_run1/<FLOWCELL_ID>|/data/261208_BTC0049_LSK114_AdSampling_run1|${DEFAULT_OUT}"
     # TODO: fill in flowcell_id for BTC0130
