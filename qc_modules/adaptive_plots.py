@@ -399,7 +399,41 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
     fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
 
-    return fig.to_html(full_html=False, include_plotlyjs=True)
+    div_id = 'end_reason_hist'
+    html = fig.to_html(full_html=False, include_plotlyjs=True, div_id=div_id)
+
+    # Inject JS: rescale y-axis to the visible x range when the rangeslider moves.
+    # Plotly histograms store computed bin data in el.calcdata after rendering;
+    # each bin point has .x (center) and .y (count).  We poll until the element
+    # is fully initialised before attaching the listener.
+    js = f"""
+<script>
+(function() {{
+    function attach() {{
+        var el = document.getElementById('{div_id}');
+        if (!el || typeof el.on !== 'function') {{ setTimeout(attach, 200); return; }}
+        el.on('plotly_relayout', function(evt) {{
+            if (evt['xaxis.range[0]'] === undefined && evt['xaxis.range'] === undefined) return;
+            setTimeout(function() {{
+                var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
+                if (!xr) return;
+                var xMin = xr[0], xMax = xr[1], maxY = 0;
+                (el.calcdata || []).forEach(function(td) {{
+                    td.forEach(function(pt) {{
+                        if (pt.x >= xMin && pt.x <= xMax && pt.y > maxY) maxY = pt.y;
+                    }});
+                }});
+                if (maxY > 0) {{
+                    Plotly.relayout(el, {{'yaxis.range': [0, maxY * 1.15], 'yaxis.autorange': false}});
+                }}
+            }}, 100);
+        }});
+    }}
+    attach();
+}})();
+</script>"""
+
+    return html + js
 
 
 def plot_decision_latency_over_time_plotly(df, label, bin_min=10):
