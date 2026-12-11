@@ -298,14 +298,15 @@ def plot_rejected_vs_kept_lengths(df, label, outpath, max_length=None, min_lengt
 # Interactive Plotly histogram
 # ---------------------------------------------------------------------------
 
+# Okabe-Ito colorblind-safe palette
 _END_REASON_COLORS = {
-    'signal_positive':                 '#2196F3',  # blue   -- completed
-    'data_service_unblock_mux_change': '#FF9800',  # orange -- adaptively rejected
-    'unblock_mux_change':              '#9C27B0',  # purple -- mux unblock
-    'mux_change':                      '#9E9E9E',  # grey   -- mux scan
-    'signal_negative':                 '#F44336',  # red    -- signal negative
-    'api_unblock':                     '#00BCD4',  # teal   -- API unblock
-    'analysis_config_change':          '#795548',  # brown  -- config change
+    'signal_positive':                 '#0072B2',  # blue         -- completed
+    'data_service_unblock_mux_change': '#E69F00',  # orange       -- adaptively rejected
+    'unblock_mux_change':              '#CC79A7',  # pink         -- mux unblock
+    'mux_change':                      '#999999',  # grey         -- mux scan
+    'signal_negative':                 '#D55E00',  # vermillion   -- signal negative
+    'api_unblock':                     '#56B4E9',  # sky blue     -- API unblock
+    'analysis_config_change':          '#009E73',  # bluish green -- config change
 }
 
 _END_REASON_LABELS = {
@@ -356,6 +357,15 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     # ~300 bins across the full data range; at least 50
     bin_size = max(1, (max_length - min_length) // 300)
 
+    # Default initial view: start at the 2nd percentile of completed reads so
+    # the chart opens focused on the meaningful distribution rather than the
+    # very-short artifact spike (unblock_mux reads) that dominates at x~0.
+    completed_lens = work[work['end_reason'] == 'signal_positive']['sequence_length_template']
+    if len(completed_lens) > 100:
+        init_xmin = max(min_length, int(completed_lens.quantile(0.02)))
+    else:
+        init_xmin = max(min_length, 300)
+
     # Order: completed first so it renders behind the rejection trace
     all_reasons = work['end_reason'].unique().tolist()
     ordered = (
@@ -385,9 +395,9 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
         title=dict(text='Read Length Distribution by End Reason', font=dict(size=18)),
         xaxis=dict(
             title='Read Length (bp)',
-            range=[min_length, max_length],
+            range=[init_xmin, max_length],
             tickformat=',',
-            rangeslider=dict(visible=True, thickness=0.07),
+            rangeslider=dict(visible=True, thickness=0.07, range=[min_length, max_length]),
         ),
         yaxis=dict(title='Read Count', tickformat=','),
         legend=dict(title='End Reason', x=1.01, y=1, bgcolor='rgba(0,0,0,0)'),
