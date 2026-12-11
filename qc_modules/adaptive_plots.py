@@ -354,9 +354,12 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     FINE = 10
     fine_edges = np.arange(min_length, max_length + FINE + 1, FINE, dtype=float)
 
-    # Initial render at 100 bp bins (factor=10 of fine bins)
-    INIT_BIN = 100
-    init_factor = INIT_BIN // FINE
+    # Initial render: target ~100 bins across the initial view (800-20000 = 19200 bp).
+    # Must be a multiple of FINE.  "Nice" bin sizes: 10,20,50,100,200,500,1000,...
+    _NICE = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
+    _init_range = init_xmax - init_xmin
+    INIT_BIN = next((n for n in _NICE if n >= _init_range / 100), _NICE[-1])
+    INIT_BIN = max(FINE, (INIT_BIN // FINE) * FINE)
     init_edges = np.arange(min_length, max_length + INIT_BIN + 1, INIT_BIN, dtype=float)
     init_centers = ((init_edges[:-1] + init_edges[1:]) / 2).tolist()
 
@@ -427,14 +430,14 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     var fineData = {fine_data_json};
     var reasons  = {ordered_json};
 
-    // Choose target bin size (must be a multiple of FINE) based on visible range width.
+    // Target ~100 visible bins; round to the smallest "nice" multiple of FINE.
+    var NICE = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
     function targetBin(width) {{
-        if (width <   2000) return  10;
-        if (width <   5000) return  50;
-        if (width <  10000) return 100;
-        if (width <  25000) return 200;
-        if (width <  60000) return 500;
-        return 1000;
+        var raw = width / 100;
+        for (var i = 0; i < NICE.length; i++) {{
+            if (NICE[i] >= raw) return Math.max(FINE, Math.round(NICE[i] / FINE) * FINE);
+        }}
+        return NICE[NICE.length - 1];
     }}
 
     // Aggregate fine-grain counts into coarser bins, return {{x, y}} arrays.
@@ -480,12 +483,13 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
         var bin = targetBin(xr[1] - xr[0]);
         if (bin !== _curBin) {{
             _curBin = bin;
-            var xData = [], yData = [];
+            var xData = [], yData = [], wData = [];
             reasons.forEach(function(r) {{
                 var b = makeBins(r, bin);
                 xData.push(b.x); yData.push(b.y);
+                wData.push(bin);
             }});
-            Plotly.restyle(el, {{x: xData, y: yData}});
+            Plotly.restyle(el, {{x: xData, y: yData, width: wData}});
         }}
         rescaleY(el);
     }}
