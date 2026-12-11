@@ -255,10 +255,18 @@ def plot_rejected_vs_kept_lengths(df, label, outpath, max_length=None, min_lengt
     if rejected.empty or completed.empty:
         return None
 
-    if max_length is None:
-        max_length = int(np.percentile(completed, 99))
     if min_length is None:
         min_length = 0
+
+    # Always derive max_length from the data so the x-axis focuses on where
+    # reads actually are. Use 99th percentile of both groups; respect an
+    # explicit cap only when it is smaller than the data-derived value.
+    data_max = int(max(
+        np.percentile(rejected,  99) if len(rejected)  > 0 else 0,
+        np.percentile(completed, 99) if len(completed) > 0 else 0,
+    ))
+    if max_length is None or max_length > data_max:
+        max_length = data_max
 
     rej_clipped  = rejected[(rejected >= min_length) & (rejected <= max_length)]
     kept_clipped = completed[(completed >= min_length) & (completed <= max_length)]
