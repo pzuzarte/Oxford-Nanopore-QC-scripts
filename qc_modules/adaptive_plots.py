@@ -520,16 +520,23 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     return html + js
 
 
-def plot_cumulative_ontarget_depth_plotly(df, pct_on_target=None, target_size_bp=None):
+def plot_cumulative_ontarget_depth_plotly(
+    df,
+    pct_on_target=None,
+    on_target_read_len=None,
+    on_target_len=None,
+):
     """
     Cumulative on-target sequencing depth over run time.
 
-    Uses completed reads from the sequencing summary multiplied by the
-    known on-target fraction to estimate cumulative on-target bases,
-    then divides by the target region size to give depth (x).
+    Each completed read contributes an estimated depth increment of:
+        (pct_on_target / 100) * on_target_read_len / on_target_len
 
-    If target_size_bp is None, plots cumulative on-target bases (Gb).
-    If pct_on_target is None, uses all completed bases as a proxy.
+    Using on_target_read_len (mean length of BAM-confirmed on-target reads)
+    and on_target_len (target region size from samtools bedcov) ensures the
+    final cumulative value matches the depth reported in the stats table.
+
+    Falls back to cumulative completed bases (Gb) when parameters are absent.
 
     Returns HTML string or None.
     """
@@ -548,19 +555,25 @@ def plot_cumulative_ontarget_depth_plotly(df, pct_on_target=None, target_size_bp
     comp = comp.sort_values('start_time').reset_index(drop=True)
     comp['time_hr'] = comp['start_time'] / 3600
 
-    frac = (pct_on_target / 100.0) if pct_on_target is not None else 1.0
-    comp['cumul_bases'] = (comp['sequence_length_template'] * frac).cumsum()
+    can_show_depth = (
+        pct_on_target is not None
+        and on_target_read_len is not None
+        and on_target_len and on_target_len > 0
+    )
 
-    if target_size_bp and target_size_bp > 0:
-        comp['y'] = comp['cumul_bases'] / target_size_bp
+    if can_show_depth:
+        per_read = (pct_on_target / 100.0) * on_target_read_len / on_target_len
+        comp['y'] = per_read * (np.arange(len(comp)) + 1)
         y_title = 'Cumulative On-Target Depth (x)'
-        hover_fmt = '.2f'
+        hover_fmt = '.1f'
         hover_unit = 'x'
+        label_note = f' ({pct_on_target:.1f}% on-target)'
     else:
-        comp['y'] = comp['cumul_bases'] / 1e9
-        y_title = 'Cumulative On-Target Bases (Gb)'
+        comp['y'] = comp['sequence_length_template'].cumsum() / 1e9
+        y_title = 'Cumulative Completed Bases (Gb)'
         hover_fmt = '.3f'
         hover_unit = 'Gb'
+        label_note = ''
 
     # Downsample to ~2000 points for smooth rendering
     if len(comp) > 2000:
@@ -578,7 +591,6 @@ def plot_cumulative_ontarget_depth_plotly(df, pct_on_target=None, target_size_bp
         fillcolor='rgba(0,114,178,0.10)',
     ))
 
-    label_note = '' if pct_on_target is None else f' ({pct_on_target:.1f}% on-target)'
     fig.update_layout(
         title=dict(
             text=f'Cumulative On-Target Depth over Time{label_note}',
