@@ -1,5 +1,6 @@
 import glob
 import random
+import subprocess
 import pandas as pd
 
 # Columns required for all analyses
@@ -123,7 +124,7 @@ def find_throughput_file(search_dir='.'):
     return matches[0]
 
 
-def load_summary(filepath, subsample=1.0):
+def load_summary(filepath, subsample=1.0, max_rows=5_000_000):
     """
     Load a sequencing summary TSV file.
 
@@ -181,15 +182,35 @@ def load_summary(filepath, subsample=1.0):
         if col_rename.get(col, col) in wanted_canonical
     ]
 
+    # --- Determine effective subsample fraction to cap memory usage -----------
+    # For very large files (>max_rows reads), count lines then sample uniformly
+    # so pandas never loads the full file into memory.
+    eff_subsample = subsample
+    if max_rows is not None and subsample >= 1.0:
+        try:
+            result = subprocess.run(
+                ['wc', '-l', filepath],
+                capture_output=True, text=True, timeout=300,
+            )
+            total_lines = int(result.stdout.split()[0]) - 1  # subtract header
+            if total_lines > max_rows:
+                eff_subsample = max_rows / total_lines
+                print(
+                    f'[loader] {total_lines:,} reads in file; '
+                    f'subsampling to {max_rows:,} ({eff_subsample:.1%}) to limit memory'
+                )
+        except Exception:
+            pass  # fall back to full load if wc -l fails
+
     # --- Load -----------------------------------------------------------------
     # on_bad_lines='skip' protects against a partially-written last line when
     # reading a live tmp file during an active MinKNOW run.
-    if subsample < 1.0:
+    if eff_subsample < 1.0:
         df = pd.read_csv(
             filepath,
             sep='\t',
             usecols=usecols,
-            skiprows=lambda i: i > 0 and random.random() > subsample,
+            skiprows=lambda i: i > 0 and random.random() > eff_subsample,
             on_bad_lines='skip',
             low_memory=False,
         )
