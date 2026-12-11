@@ -520,6 +520,83 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     return html + js
 
 
+def plot_cumulative_ontarget_depth_plotly(df, pct_on_target=None, target_size_bp=None):
+    """
+    Cumulative on-target sequencing depth over run time.
+
+    Uses completed reads from the sequencing summary multiplied by the
+    known on-target fraction to estimate cumulative on-target bases,
+    then divides by the target region size to give depth (x).
+
+    If target_size_bp is None, plots cumulative on-target bases (Gb).
+    If pct_on_target is None, uses all completed bases as a proxy.
+
+    Returns HTML string or None.
+    """
+    if not _PLOTLY_AVAILABLE:
+        return None
+    required = {'start_time', 'sequence_length_template', 'end_reason'}
+    if not required.issubset(df.columns):
+        return None
+
+    comp = df[df['end_reason'] == 'signal_positive'][
+        ['start_time', 'sequence_length_template']
+    ].dropna().copy()
+    if comp.empty:
+        return None
+
+    comp = comp.sort_values('start_time').reset_index(drop=True)
+    comp['time_hr'] = comp['start_time'] / 3600
+
+    frac = (pct_on_target / 100.0) if pct_on_target is not None else 1.0
+    comp['cumul_bases'] = (comp['sequence_length_template'] * frac).cumsum()
+
+    if target_size_bp and target_size_bp > 0:
+        comp['y'] = comp['cumul_bases'] / target_size_bp
+        y_title = 'Cumulative On-Target Depth (x)'
+        hover_fmt = '.2f'
+        hover_unit = 'x'
+    else:
+        comp['y'] = comp['cumul_bases'] / 1e9
+        y_title = 'Cumulative On-Target Bases (Gb)'
+        hover_fmt = '.3f'
+        hover_unit = 'Gb'
+
+    # Downsample to ~2000 points for smooth rendering
+    if len(comp) > 2000:
+        comp = comp.iloc[:: len(comp) // 2000]
+
+    fig = go.Figure()
+    fig.add_trace(go.Scatter(
+        x=comp['time_hr'],
+        y=comp['y'],
+        mode='lines',
+        line=dict(color='#0072B2', width=2),
+        name='On-target depth',
+        hovertemplate='%{x:.2f} hr<br>%{y:' + hover_fmt + '} ' + hover_unit + '<extra></extra>',
+        fill='tozeroy',
+        fillcolor='rgba(0,114,178,0.10)',
+    ))
+
+    label_note = '' if pct_on_target is None else f' ({pct_on_target:.1f}% on-target)'
+    fig.update_layout(
+        title=dict(
+            text=f'Cumulative On-Target Depth over Time{label_note}',
+            font=dict(size=18),
+        ),
+        xaxis=dict(title='Run Time (hr)', tickformat='.1f'),
+        yaxis=dict(title=y_title, rangemode='tozero'),
+        height=420,
+        margin=dict(l=70, r=180, t=60, b=60),
+        plot_bgcolor='white',
+        paper_bgcolor='white',
+    )
+    fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
+    fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
+
+    return fig.to_html(full_html=False, include_plotlyjs=False)
+
+
 def plot_decision_latency_over_time_plotly(df, label, bin_min=10):
     """
     Median duration (s) of adaptively rejected reads per time bin.
