@@ -360,7 +360,7 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     # Initial render: target ~100 bins across the initial view.
     _NICE = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
     _init_range = init_xmax - init_xmin
-    INIT_BIN = next((n for n in _NICE if n >= _init_range / 100), _NICE[-1])
+    INIT_BIN = next((n for n in _NICE if n >= _init_range / 200), _NICE[-1])
     INIT_BIN = max(FINE, (INIT_BIN // FINE) * FINE)
     init_edges = np.arange(min_length, max_length + INIT_BIN + 1, INIT_BIN, dtype=float)
     init_centers = ((init_edges[:-1] + init_edges[1:]) / 2).tolist()
@@ -432,7 +432,7 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     // Target ~100 visible bins; round to the smallest "nice" multiple of FINE.
     var NICE = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000];
     function targetBin(width) {{
-        var raw = width / 100;
+        var raw = width / 200;
         for (var i = 0; i < NICE.length; i++) {{
             if (NICE[i] >= raw) return Math.max(FINE, Math.round(NICE[i] / FINE) * FINE);
         }}
