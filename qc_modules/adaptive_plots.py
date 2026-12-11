@@ -324,14 +324,15 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     """
     Interactive read-length histogram coloured by end_reason.
 
-    Bins are pre-computed in Python (go.Bar, not go.Histogram) so the HTML
-    embeds ~300 values per trace rather than up to 200k raw read lengths.
-    This keeps the file small and makes the JS y-axis rescaler trivial:
-    it only loops over bin centres rather than raw data points.
+    Fine-grained bin counts (10 bp) are embedded as JSON; JS re-aggregates
+    them dynamically to the target bin size as the user zooms, so the chart
+    always shows an appropriate number of bars for the visible range.
 
     Returns an HTML string for direct insertion into the QC report, or None
     if plotly is not installed or required columns are absent.
     """
+    import json as _json
+
     if not _PLOTLY_AVAILABLE:
         print('[ont_qc] plotly not installed -- skipping end-reason histogram.')
         return None
@@ -348,9 +349,16 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     if min_length is None:
         min_length = 0
 
-    bin_size = max(1, (max_length - min_length) // 300)
-    bin_edges = np.arange(min_length, max_length + bin_size + 1, bin_size, dtype=float)
-    bin_centers = ((bin_edges[:-1] + bin_edges[1:]) / 2).tolist()
+    # Fine-grain resolution embedded in HTML; JS re-aggregates dynamically.
+    # 10 bp x ~10 k bins per trace -> ~350 kB JSON total: acceptable.
+    FINE = 10
+    fine_edges = np.arange(min_length, max_length + FINE + 1, FINE, dtype=float)
+
+    # Initial render at 100 bp bins (factor=10 of fine bins)
+    INIT_BIN = 100
+    init_factor = INIT_BIN // FINE
+    init_edges = np.arange(min_length, max_length + INIT_BIN + 1, INIT_BIN, dtype=float)
+    init_centers = ((init_edges[:-1] + init_edges[1:]) / 2).tolist()
 
     init_xmin = 800
     init_xmax = 20000
@@ -363,15 +371,22 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
         + [r for r in sorted(all_reasons) if r not in _PREF]
     )
 
+    # Pre-compute fine-grain counts for all end reasons (even those with 0 reads)
+    fine_data = {}
+    for reason in ordered:
+        vals = work[work['end_reason'] == reason]['sequence_length_template']
+        counts, _ = np.histogram(vals, bins=fine_edges)
+        fine_data[reason] = counts.tolist()
+
     fig = go.Figure()
     for reason in ordered:
         vals = work[work['end_reason'] == reason]['sequence_length_template']
-        counts, _ = np.histogram(vals, bins=bin_edges)
+        init_counts, _ = np.histogram(vals, bins=init_edges)
         label = _END_REASON_LABELS.get(reason, reason)
         color = _END_REASON_COLORS.get(reason, None)
         fig.add_trace(go.Bar(
-            x=bin_centers,
-            y=counts.tolist(),
+            x=init_centers,
+            y=init_counts.tolist(),
             name=f'{label} (n={len(vals):,})',
             opacity=0.65,
             marker_color=color,
@@ -401,40 +416,91 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     div_id = 'end_reason_hist'
     html = fig.to_html(full_html=False, include_plotlyjs=True, div_id=div_id)
 
-    # Rescale y-axis to the tallest bin in the visible x range.
-    # With pre-computed bar traces each trace has ~300 (x, y) pairs, so the
-    # loop is fast and reliable across all Plotly versions.
+    fine_data_json   = _json.dumps(fine_data)
+    ordered_json     = _json.dumps(ordered)
+
     js = f"""
 <script>
 (function() {{
-    var _busy = false;
+    var FINE     = {FINE};
+    var FINE_MIN = {min_length};
+    var fineData = {fine_data_json};
+    var reasons  = {ordered_json};
+
+    // Choose target bin size (must be a multiple of FINE) based on visible range width.
+    function targetBin(width) {{
+        if (width <   2000) return  10;
+        if (width <   5000) return  50;
+        if (width <  10000) return 100;
+        if (width <  25000) return 200;
+        if (width <  60000) return 500;
+        return 1000;
+    }}
+
+    // Aggregate fine-grain counts into coarser bins, return {{x, y}} arrays.
+    function makeBins(reason, binSize) {{
+        var fine = fineData[reason];
+        if (!fine) return {{x: [], y: []}};
+        var factor = Math.max(1, Math.round(binSize / FINE));
+        var x = [], y = [];
+        for (var i = 0; i < fine.length; i += factor) {{
+            var sum = 0, end = Math.min(i + factor, fine.length);
+            for (var j = i; j < end; j++) sum += fine[j];
+            x.push(FINE_MIN + (i + (end - i) / 2) * FINE);
+            y.push(sum);
+        }}
+        return {{x: x, y: y}};
+    }}
+
+    var _curBin = {INIT_BIN};
+    var _busy   = false;
+
+    function rescaleY(el) {{
+        if (_busy) return;
+        var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
+        if (!xr) return;
+        var xMin = xr[0], xMax = xr[1], maxY = 0;
+        el.data.forEach(function(trace) {{
+            if (trace.visible === 'legendonly' || !trace.x) return;
+            for (var i = 0; i < trace.x.length; i++) {{
+                if (trace.x[i] >= xMin && trace.x[i] <= xMax && trace.y[i] > maxY)
+                    maxY = trace.y[i];
+            }}
+        }});
+        if (maxY > 0) {{
+            _busy = true;
+            Plotly.relayout(el, {{'yaxis.range': [0, maxY * 1.15]}});
+            setTimeout(function() {{ _busy = false; }}, 150);
+        }}
+    }}
+
+    function update(el) {{
+        var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
+        if (!xr) return;
+        var bin = targetBin(xr[1] - xr[0]);
+        if (bin !== _curBin) {{
+            _curBin = bin;
+            var xData = [], yData = [];
+            reasons.forEach(function(r) {{
+                var b = makeBins(r, bin);
+                xData.push(b.x); yData.push(b.y);
+            }});
+            Plotly.restyle(el, {{x: xData, y: yData}});
+        }}
+        rescaleY(el);
+    }}
+
     function attach() {{
         var el = document.getElementById('{div_id}');
         if (!el || typeof el.on !== 'function') {{ setTimeout(attach, 200); return; }}
-        function rescaleY() {{
-            if (_busy) return;
-            var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
-            if (!xr) return;
-            var xMin = xr[0], xMax = xr[1], maxY = 0;
-            el.data.forEach(function(trace) {{
-                if (trace.visible === 'legendonly' || !trace.x) return;
-                for (var i = 0; i < trace.x.length; i++) {{
-                    if (trace.x[i] >= xMin && trace.x[i] <= xMax && trace.y[i] > maxY)
-                        maxY = trace.y[i];
-                }}
-            }});
-            if (maxY > 0) {{
-                _busy = true;
-                Plotly.relayout(el, {{'yaxis.range': [0, maxY * 1.15]}});
-                setTimeout(function() {{ _busy = false; }}, 150);
-            }}
-        }}
         el.on('plotly_relayout', function(evt) {{
             if (evt['xaxis.range[0]'] === undefined && evt['xaxis.range'] === undefined) return;
-            setTimeout(rescaleY, 80);
+            setTimeout(function() {{ update(el); }}, 80);
         }});
-        el.on('plotly_restyle', function() {{ setTimeout(rescaleY, 80); }});
-        setTimeout(rescaleY, 300);
+        el.on('plotly_restyle', function() {{
+            setTimeout(function() {{ rescaleY(el); }}, 80);
+        }});
+        setTimeout(function() {{ update(el); }}, 300);
     }}
     attach();
 }})();
