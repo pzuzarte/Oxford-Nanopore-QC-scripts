@@ -520,23 +520,15 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     return html + js
 
 
-def plot_cumulative_ontarget_depth_plotly(
-    df,
-    pct_on_target=None,
-    on_target_read_len=None,
-    on_target_len=None,
-):
+def plot_cumulative_ontarget_depth_plotly(df, on_target_mean=None):
     """
     Cumulative on-target sequencing depth over run time.
 
-    Each completed read contributes an estimated depth increment of:
-        (pct_on_target / 100) * on_target_read_len / on_target_len
+    Scales the cumulative completed-read curve so the final point equals the
+    BAM-confirmed mean on-target depth from samtools bedcov (on_target_mean).
+    This is exact by construction and works correctly with subsampled data.
 
-    Using on_target_read_len (mean length of BAM-confirmed on-target reads)
-    and on_target_len (target region size from samtools bedcov) ensures the
-    final cumulative value matches the depth reported in the stats table.
-
-    Falls back to cumulative completed bases (Gb) when parameters are absent.
+    Falls back to cumulative completed bases (Gb) when on_target_mean is absent.
 
     Returns HTML string or None.
     """
@@ -555,19 +547,17 @@ def plot_cumulative_ontarget_depth_plotly(
     comp = comp.sort_values('start_time').reset_index(drop=True)
     comp['time_hr'] = comp['start_time'] / 3600
 
-    can_show_depth = (
-        pct_on_target is not None
-        and on_target_read_len is not None
-        and on_target_len and on_target_len > 0
-    )
+    can_show_depth = on_target_mean is not None and on_target_mean > 0
 
     if can_show_depth:
-        per_read = (pct_on_target / 100.0) * on_target_read_len / on_target_len
-        comp['y'] = per_read * (np.arange(len(comp)) + 1)
+        # Normalize so the final sampled read corresponds to the known final depth.
+        # This is correct regardless of how many reads were subsampled.
+        n_total = len(comp)
+        comp['y'] = (on_target_mean / n_total) * (np.arange(n_total) + 1)
         y_title = 'Cumulative On-Target Depth (x)'
         hover_fmt = '.1f'
         hover_unit = 'x'
-        label_note = f' ({pct_on_target:.1f}% on-target)'
+        label_note = f' (final: {on_target_mean:.1f}x)'
     else:
         comp['y'] = comp['sequence_length_template'].cumsum() / 1e9
         y_title = 'Cumulative Completed Bases (Gb)'
@@ -616,20 +606,17 @@ def plot_cumulative_ontarget_depth_plotly(
     if can_show_depth:
         tip_body = (
             '<b>How depth is estimated</b><br><br>'
-            'Each completed read contributes:<br>'
-            '&nbsp;&nbsp;(pct_on_target / 100) &times; mean_on_target_read_len / target_size<br><br>'
-            '<b>Values used:</b><br>'
-            f'&nbsp;&bull; pct_on_target = {pct_on_target:.1f}% '
-            '(fraction of reads overlapping target BED, from samtools)<br>'
-            f'&nbsp;&bull; mean_on_target_read_len = {on_target_read_len:,.0f} bp '
-            '(mean read length of BAM-confirmed on-target reads)<br>'
-            f'&nbsp;&bull; target_size = {on_target_len:,} bp '
-            '(sum of BED region lengths from samtools bedcov)<br><br>'
-            'The final value is calibrated to match the mean on-target depth in the stats table.'
+            'The cumulative completed-read curve is scaled so the final point '
+            f'equals the BAM-confirmed mean on-target depth ({on_target_mean:.1f}x, '
+            'computed by samtools bedcov).<br><br>'
+            'depth(t) = on_target_mean &times; completed_reads(t) / total_completed_reads<br><br>'
+            'This is exact by construction and matches the stats table value regardless '
+            'of how many reads were subsampled for the report.'
         )
     else:
         tip_body = (
-            'Depth parameters unavailable &mdash; showing cumulative completed bases (Gb).'
+            'On-target depth unavailable (no coverage stats) &mdash; '
+            'showing cumulative completed bases (Gb).'
         )
 
     info_html = f"""
