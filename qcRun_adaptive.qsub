@@ -3,7 +3,7 @@
 #$ -S /bin/bash
 #$ -P simpsonlab
 #$ -N qcAdaptive
-#$ -l h_vmem=32G
+#$ -l h_vmem=64G
 #$ -l h_rt=24:00:00
 #$ -pe smp 1
 #$ -o /.mounts/labs/simpsonlab/users/pzuzarte/QCrun/logs/$JOB_NAME.$JOB_ID.out
