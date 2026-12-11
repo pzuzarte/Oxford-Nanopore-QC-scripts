@@ -349,22 +349,21 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     if min_length is None:
         min_length = 0
 
+    init_xmin = 800
+    init_xmax = 20000
+
     # Fine-grain resolution embedded in HTML; JS re-aggregates dynamically.
     # 10 bp x ~10 k bins per trace -> ~350 kB JSON total: acceptable.
     FINE = 10
     fine_edges = np.arange(min_length, max_length + FINE + 1, FINE, dtype=float)
 
-    # Initial render: target ~100 bins across the initial view (800-20000 = 19200 bp).
-    # Must be a multiple of FINE.  "Nice" bin sizes: 10,20,50,100,200,500,1000,...
+    # Initial render: target ~100 bins across the initial view.
     _NICE = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000]
     _init_range = init_xmax - init_xmin
     INIT_BIN = next((n for n in _NICE if n >= _init_range / 100), _NICE[-1])
     INIT_BIN = max(FINE, (INIT_BIN // FINE) * FINE)
     init_edges = np.arange(min_length, max_length + INIT_BIN + 1, INIT_BIN, dtype=float)
     init_centers = ((init_edges[:-1] + init_edges[1:]) / 2).tolist()
-
-    init_xmin = 800
-    init_xmax = 20000
 
     all_reasons = work['end_reason'].unique().tolist()
     _PREF = ['signal_positive', 'data_service_unblock_mux_change',
