@@ -349,7 +349,7 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     if min_length is None:
         min_length = 0
 
-    init_xmin = 800
+    init_xmin = 1000
     init_xmax = 20000
 
     # Fine-grain resolution embedded in HTML; JS re-aggregates dynamically.
