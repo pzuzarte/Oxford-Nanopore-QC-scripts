@@ -606,7 +606,53 @@ def plot_cumulative_ontarget_depth_plotly(
     fig.update_xaxes(showgrid=True, gridcolor='#eeeeee')
     fig.update_yaxes(showgrid=True, gridcolor='#eeeeee')
 
-    return fig.to_html(full_html=False, include_plotlyjs=False)
+    import uuid as _uuid
+    div_id = 'cumul_depth_' + _uuid.uuid4().hex[:8]
+    plot_html = fig.to_html(full_html=False, include_plotlyjs=False, div_id=div_id)
+
+    tip_id = div_id + '_tip'
+    btn_id = div_id + '_btn'
+
+    if can_show_depth:
+        tip_body = (
+            '<b>How depth is estimated</b><br><br>'
+            'Each completed read contributes:<br>'
+            '&nbsp;&nbsp;(pct_on_target / 100) &times; mean_on_target_read_len / target_size<br><br>'
+            '<b>Values used:</b><br>'
+            f'&nbsp;&bull; pct_on_target = {pct_on_target:.1f}% '
+            '(fraction of reads overlapping target BED, from samtools)<br>'
+            f'&nbsp;&bull; mean_on_target_read_len = {on_target_read_len:,.0f} bp '
+            '(mean read length of BAM-confirmed on-target reads)<br>'
+            f'&nbsp;&bull; target_size = {on_target_len:,} bp '
+            '(sum of BED region lengths from samtools bedcov)<br><br>'
+            'The final value is calibrated to match the mean on-target depth in the stats table.'
+        )
+    else:
+        tip_body = (
+            'Depth parameters unavailable &mdash; showing cumulative completed bases (Gb).'
+        )
+
+    info_html = f"""
+<div style="position:relative">
+  {plot_html}
+  <div style="position:absolute;top:12px;right:12px;z-index:1000">
+    <button id="{btn_id}"
+      onclick="var t=document.getElementById('{tip_id}');t.style.display=t.style.display==='none'?'block':'none';"
+      title="How is depth calculated?"
+      style="background:#6c757d;color:#fff;border:none;border-radius:50%;width:22px;height:22px;
+             font-size:13px;line-height:1;cursor:pointer;padding:0;display:flex;
+             align-items:center;justify-content:center;">&#9432;</button>
+    <div id="{tip_id}"
+      style="display:none;position:absolute;right:0;top:28px;width:400px;
+             background:#fff;border:1px solid #ccc;border-radius:6px;
+             padding:12px 14px;font-size:13px;line-height:1.6;
+             box-shadow:0 2px 8px rgba(0,0,0,0.18);text-align:left;z-index:9999;">
+      {tip_body}
+    </div>
+  </div>
+</div>"""
+
+    return info_html
 
 
 def plot_decision_latency_over_time_plotly(df, label, bin_min=10):
