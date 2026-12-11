@@ -404,11 +404,32 @@ def _adaptive_stats_table(adaptive_stats):
             f"(target {tf*100:.2f}% of genome)",
         ))
         rows.append(('Adaptive sampling efficiency', f"{adaptive_stats['efficiency']} %"))
+        tf_pct = tf * 100
         rows.append((
             'Theoretical max enrichment',
             f"{adaptive_stats['theo_enrichment']}x "
-            f'<span style="font-size:0.85em;color:#888">'
-            f'(actual enrichment requires alignment)</span>',
+            f'<span style="position:relative;display:inline-block;">'
+            f'<button onclick="var t=document.getElementById(\'tip_theo_enrich\');'
+            f't.style.display=t.style.display===\'none\'?\'block\':\'none\';" '
+            f'title="How is this calculated?" '
+            f'style="background:#6c757d;color:#fff;border:none;border-radius:50%;'
+            f'width:18px;height:18px;font-size:11px;line-height:1;cursor:pointer;'
+            f'padding:0;vertical-align:middle;margin-left:4px;">&#9432;</button>'
+            f'<span id="tip_theo_enrich" '
+            f'style="display:none;position:absolute;left:0;top:24px;width:380px;'
+            f'background:#fff;border:1px solid #ccc;border-radius:6px;'
+            f'padding:12px 14px;font-size:13px;line-height:1.6;'
+            f'box-shadow:0 2px 8px rgba(0,0,0,0.18);z-index:9999;text-align:left;'
+            f'white-space:normal;">'
+            f'<b>Theoretical max enrichment</b><br><br>'
+            f'= 1 / target_fraction = 1 / {tf:.4f} = {adaptive_stats["theo_enrichment"]}x<br><br>'
+            f'Where target_fraction = {tf_pct:.2f}% is the fraction of the genome covered '
+            f'by the target BED file.<br><br>'
+            f'This is the enrichment you would achieve if 100% of pore time were spent '
+            f'sequencing on-target reads with no off-target reads at all. In practice, '
+            f'actual enrichment (mean on-target depth / mean off-target depth, from BAM) '
+            f'is lower due to off-target reads and adaptive sampling overhead.'
+            f'</span></span>',
         ))
 
     if adaptive_stats.get('bases_wasted_mb') is not None:
