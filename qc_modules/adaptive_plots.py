@@ -357,14 +357,9 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     # ~300 bins across the full data range; at least 50
     bin_size = max(1, (max_length - min_length) // 300)
 
-    # Default initial view: start at the 2nd percentile of completed reads so
-    # the chart opens focused on the meaningful distribution rather than the
-    # very-short artifact spike (unblock_mux reads) that dominates at x~0.
-    completed_lens = work[work['end_reason'] == 'signal_positive']['sequence_length_template']
-    if len(completed_lens) > 100:
-        init_xmin = max(min_length, int(completed_lens.quantile(0.02)))
-    else:
-        init_xmin = max(min_length, 300)
+    # Default initial view focuses on the informative read-length range.
+    init_xmin = 800
+    init_xmax = 20000
 
     # Order: completed first so it renders behind the rejection trace
     all_reasons = work['end_reason'].unique().tolist()
@@ -395,7 +390,7 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
         title=dict(text='Read Length Distribution by End Reason', font=dict(size=18)),
         xaxis=dict(
             title='Read Length (bp)',
-            range=[init_xmin, max_length],
+            range=[init_xmin, init_xmax],
             tickformat=',',
             rangeslider=dict(visible=True, thickness=0.07, range=[min_length, max_length]),
         ),
@@ -412,32 +407,45 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     div_id = 'end_reason_hist'
     html = fig.to_html(full_html=False, include_plotlyjs=True, div_id=div_id)
 
-    # Inject JS: rescale y-axis to the visible x range when the rangeslider moves.
-    # Plotly histograms store computed bin data in el.calcdata after rendering;
-    # each bin point has .x (center) and .y (count).  We poll until the element
-    # is fully initialised before attaching the listener.
+    # Inject JS: rescale y-axis to the tallest bin in the visible x range.
+    # We recount bins from raw trace data (el.data[i].x) rather than relying on
+    # Plotly's internal calcdata structure, which varies across versions.
     js = f"""
 <script>
 (function() {{
     function attach() {{
         var el = document.getElementById('{div_id}');
         if (!el || typeof el.on !== 'function') {{ setTimeout(attach, 200); return; }}
+        function rescaleY() {{
+            var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
+            if (!xr) return;
+            var xMin = xr[0], xMax = xr[1];
+            var binSize = (el.data[0] && el.data[0].xbins && el.data[0].xbins.size) || 1;
+            var maxY = 0;
+            el.data.forEach(function(trace) {{
+                if (!trace.x || trace.visible === 'legendonly') return;
+                var bins = {{}};
+                for (var i = 0; i < trace.x.length; i++) {{
+                    var v = trace.x[i];
+                    if (v < xMin || v > xMax) continue;
+                    var b = Math.floor((v - xMin) / binSize);
+                    bins[b] = (bins[b] || 0) + 1;
+                }}
+                for (var b in bins) {{ if (bins[b] > maxY) maxY = bins[b]; }}
+            }});
+            if (maxY > 0) {{
+                Plotly.relayout(el, {{'yaxis.range': [0, maxY * 1.15]}});
+            }}
+        }}
         el.on('plotly_relayout', function(evt) {{
             if (evt['xaxis.range[0]'] === undefined && evt['xaxis.range'] === undefined) return;
-            setTimeout(function() {{
-                var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
-                if (!xr) return;
-                var xMin = xr[0], xMax = xr[1], maxY = 0;
-                (el.calcdata || []).forEach(function(td) {{
-                    td.forEach(function(pt) {{
-                        if (pt.x >= xMin && pt.x <= xMax && pt.y > maxY) maxY = pt.y;
-                    }});
-                }});
-                if (maxY > 0) {{
-                    Plotly.relayout(el, {{'yaxis.range': [0, maxY * 1.15], 'yaxis.autorange': false}});
-                }}
-            }}, 100);
+            setTimeout(rescaleY, 80);
         }});
+        el.on('plotly_restyle', function() {{
+            setTimeout(rescaleY, 80);
+        }});
+        // Rescale on initial load
+        setTimeout(rescaleY, 300);
     }}
     attach();
 }})();
