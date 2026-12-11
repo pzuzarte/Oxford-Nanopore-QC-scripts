@@ -322,11 +322,12 @@ _END_REASON_LABELS = {
 
 def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     """
-    Interactive Plotly histogram of read lengths coloured by end_reason.
+    Interactive read-length histogram coloured by end_reason.
 
-    Includes a range slider below the x-axis so the user can interactively
-    select the min/max read length displayed.  One trace per end_reason;
-    traces can be toggled on/off via the legend.
+    Bins are pre-computed in Python (go.Bar, not go.Histogram) so the HTML
+    embeds ~300 values per trace rather than up to 200k raw read lengths.
+    This keeps the file small and makes the JS y-axis rescaler trivial:
+    it only loops over bin centres rather than raw data points.
 
     Returns an HTML string for direct insertion into the QC report, or None
     if plotly is not installed or required columns are absent.
@@ -341,52 +342,45 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     if work.empty:
         return None
 
-    # Cap per-trace to keep the HTML file a manageable size.
-    _MAX_PER_TRACE = 200_000
-    work = (
-        work.groupby('end_reason', group_keys=False)
-        .apply(lambda g: g.sample(min(len(g), _MAX_PER_TRACE), random_state=42))
-    )
-
     lengths = work['sequence_length_template']
     if max_length is None:
         max_length = int(lengths.quantile(0.99))
     if min_length is None:
         min_length = 0
 
-    # ~300 bins across the full data range; at least 50
     bin_size = max(1, (max_length - min_length) // 300)
+    bin_edges = np.arange(min_length, max_length + bin_size + 1, bin_size, dtype=float)
+    bin_centers = ((bin_edges[:-1] + bin_edges[1:]) / 2).tolist()
 
-    # Default initial view focuses on the informative read-length range.
     init_xmin = 800
     init_xmax = 20000
 
-    # Order: completed first so it renders behind the rejection trace
     all_reasons = work['end_reason'].unique().tolist()
+    _PREF = ['signal_positive', 'data_service_unblock_mux_change',
+             'unblock_mux_change', 'mux_change']
     ordered = (
-        [r for r in ['signal_positive', 'data_service_unblock_mux_change',
-                     'unblock_mux_change', 'mux_change'] if r in all_reasons]
-        + [r for r in sorted(all_reasons)
-           if r not in ('signal_positive', 'data_service_unblock_mux_change',
-                        'unblock_mux_change', 'mux_change')]
+        [r for r in _PREF if r in all_reasons]
+        + [r for r in sorted(all_reasons) if r not in _PREF]
     )
 
     fig = go.Figure()
     for reason in ordered:
-        subset = work[work['end_reason'] == reason]['sequence_length_template']
-        label  = _END_REASON_LABELS.get(reason, reason)
-        color  = _END_REASON_COLORS.get(reason, None)
-        fig.add_trace(go.Histogram(
-            x=subset,
-            name=f'{label} (n={len(subset):,})',
+        vals = work[work['end_reason'] == reason]['sequence_length_template']
+        counts, _ = np.histogram(vals, bins=bin_edges)
+        label = _END_REASON_LABELS.get(reason, reason)
+        color = _END_REASON_COLORS.get(reason, None)
+        fig.add_trace(go.Bar(
+            x=bin_centers,
+            y=counts.tolist(),
+            name=f'{label} (n={len(vals):,})',
             opacity=0.65,
             marker_color=color,
-            xbins=dict(start=min_length, end=max_length + bin_size, size=bin_size),
             hovertemplate='Length: %{x:,.0f} bp<br>Count: %{y:,}<extra></extra>',
         ))
 
     fig.update_layout(
         barmode='overlay',
+        bargap=0,
         title=dict(text='Read Length Distribution by End Reason', font=dict(size=18)),
         xaxis=dict(
             title='Read Length (bp)',
@@ -407,44 +401,39 @@ def plot_end_reason_histogram_plotly(df, max_length=None, min_length=None):
     div_id = 'end_reason_hist'
     html = fig.to_html(full_html=False, include_plotlyjs=True, div_id=div_id)
 
-    # Inject JS: rescale y-axis to the tallest bin in the visible x range.
-    # We recount bins from raw trace data (el.data[i].x) rather than relying on
-    # Plotly's internal calcdata structure, which varies across versions.
+    # Rescale y-axis to the tallest bin in the visible x range.
+    # With pre-computed bar traces each trace has ~300 (x, y) pairs, so the
+    # loop is fast and reliable across all Plotly versions.
     js = f"""
 <script>
 (function() {{
+    var _busy = false;
     function attach() {{
         var el = document.getElementById('{div_id}');
         if (!el || typeof el.on !== 'function') {{ setTimeout(attach, 200); return; }}
         function rescaleY() {{
+            if (_busy) return;
             var xr = el.layout && el.layout.xaxis && el.layout.xaxis.range;
             if (!xr) return;
-            var xMin = xr[0], xMax = xr[1];
-            var binSize = (el.data[0] && el.data[0].xbins && el.data[0].xbins.size) || 1;
-            var maxY = 0;
+            var xMin = xr[0], xMax = xr[1], maxY = 0;
             el.data.forEach(function(trace) {{
-                if (!trace.x || trace.visible === 'legendonly') return;
-                var bins = {{}};
+                if (trace.visible === 'legendonly' || !trace.x) return;
                 for (var i = 0; i < trace.x.length; i++) {{
-                    var v = trace.x[i];
-                    if (v < xMin || v > xMax) continue;
-                    var b = Math.floor((v - xMin) / binSize);
-                    bins[b] = (bins[b] || 0) + 1;
+                    if (trace.x[i] >= xMin && trace.x[i] <= xMax && trace.y[i] > maxY)
+                        maxY = trace.y[i];
                 }}
-                for (var b in bins) {{ if (bins[b] > maxY) maxY = bins[b]; }}
             }});
             if (maxY > 0) {{
+                _busy = true;
                 Plotly.relayout(el, {{'yaxis.range': [0, maxY * 1.15]}});
+                setTimeout(function() {{ _busy = false; }}, 150);
             }}
         }}
         el.on('plotly_relayout', function(evt) {{
             if (evt['xaxis.range[0]'] === undefined && evt['xaxis.range'] === undefined) return;
             setTimeout(rescaleY, 80);
         }});
-        el.on('plotly_restyle', function() {{
-            setTimeout(rescaleY, 80);
-        }});
-        // Rescale on initial load
+        el.on('plotly_restyle', function() {{ setTimeout(rescaleY, 80); }});
         setTimeout(rescaleY, 300);
     }}
     attach();
